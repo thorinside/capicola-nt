@@ -402,6 +402,176 @@ void testFeedbackDriveToneAndMixChangesRemainFinite() {
     }
 }
 
+void testStartupWaitsForOneFadeThenFadesIn() {
+    static capicola_nt::CapicolaStereoLivePath<16384> path;
+    path.init();
+    path.setTransientThreshold(1.0e9f);
+    path.setFade(960.0f);
+    float input[64], left[64], right[64];
+    float previous = 0.0f, worstStep = 0.0f, late = 0.0f;
+    for (int block = 0; block < 100; ++block) {
+        for (int i = 0; i < 64; ++i) {
+            input[i] = 0.6f * std::sin(0.03f * (block * 64 + i));
+        }
+        path.process(input, nullptr, left, right, 64);
+        for (int i = 0; i < 64; ++i) {
+            if (block * 64 + i < 960) CHECK(left[i] == 0.0f);
+            worstStep = std::fmax(worstStep, std::fabs(left[i] - previous));
+            previous = left[i];
+            if (block >= 60) late = std::fmax(late, std::fabs(left[i]));
+        }
+    }
+    CHECK(worstStep < 0.05f);
+    CHECK(late > 0.5f);
+}
+
+void testResetDoesNotReplayStoredHistory() {
+    // The keyframe rings persist and reset in constant time, so their old
+    // contents must be unreachable after init().
+    static capicola_nt::CapicolaStereoLivePath<4096> used, fresh;
+    fresh.init();
+    used.init();
+    float input[64], left[64], right[64], expected[64], expectedRight[64];
+    std::uint32_t noise = 0x1234567U;
+    for (int block = 0; block < 1500; ++block) {
+        for (float& sample : input) {
+            noise ^= noise << 13; noise ^= noise >> 17; noise ^= noise << 5;
+            sample = static_cast<std::int32_t>(noise) / 2147483648.0f;
+        }
+        used.process(input, nullptr, left, right, 64);
+    }
+    used.init();
+    for (auto* path : {&used, &fresh}) {
+        path->setStretch(-0.5f);
+        path->setPitchRate(-1.5f);
+        path->setDriveCharacter(1.0f);
+    }
+    for (int block = 0; block < 1500; ++block) {
+        for (int i = 0; i < 64; ++i) {
+            input[i] = 0.5f * std::sin(0.031f * (block * 64 + i));
+        }
+        used.process(input, nullptr, left, right, 64);
+        fresh.process(input, nullptr, expected, expectedRight, 64);
+        for (int i = 0; i < 64; ++i) {
+            CHECK(left[i] == expected[i]);
+            CHECK(right[i] == expectedRight[i]);
+        }
+    }
+}
+
+void testRapidSlicesDoNotClick() {
+    static capicola_nt::CapicolaStereoLivePath<16384> path;
+    path.init();
+    path.setTransientThreshold(1.0e9f);
+    path.setStretch(0.3f);
+    path.setFade(480.0f);
+    float input[64], left[64], right[64];
+    float previous = 0.0f, worstStep = 0.0f;
+    for (int block = 0; block < 1500; ++block) {
+        for (int i = 0; i < 64; ++i) {
+            input[i] = 0.6f * std::sin(0.03f * (block * 64 + i));
+        }
+        path.triggerSlice(); // Every block: far faster than one crossfade.
+        path.process(input, nullptr, left, right, 64);
+        for (int i = 0; i < 64; ++i) {
+            CHECK(left[i] == right[i]);
+            worstStep = std::fmax(worstStep, std::fabs(left[i] - previous));
+            previous = left[i];
+        }
+    }
+    std::printf("rapid slices: worst step %.4f (input slew 0.0180)\n", worstStep);
+    CHECK(worstStep < 0.04f);
+}
+
+void testSilenceStaysSilentAtCoarseQuality() {
+    static capicola_nt::CapicolaStereoLivePath<16384> path;
+    path.init();
+    path.setQuality(0.1f);
+    path.setTransientThreshold(1.0e9f);
+    float input[64], left[64], right[64];
+    float worst = 0.0f;
+    for (int block = 0; block < 1500; ++block) {
+        for (int i = 0; i < 64; ++i) {
+            input[i] = block < 500
+                ? 0.6f * std::sin(0.03f * (block * 64 + i)) : 0.0f;
+        }
+        path.process(input, nullptr, left, right, 64);
+        if (block < 700) continue;
+        for (float sample : left) worst = std::fmax(worst, std::fabs(sample));
+    }
+    CHECK(worst < 1.0e-3f);
+}
+
+void testFeedbackRangeKeepsItsMeaning() {
+    // At the default Drive and Character, 100% is where the loop starts to
+    // sustain itself: below it a burst dies away, above it stays bounded.
+    static capicola_nt::CapicolaStereoLivePath<16384> path;
+    const float amounts[] = {0.75f, 1.0f, 1.5f};
+    float tails[3] = {};
+    for (int run = 0; run < 3; ++run) {
+        path.init();
+        path.setTransientThreshold(1.0e9f);
+        path.setFade(960.0f);
+        path.setDriveCharacter(1.0f);
+        path.setFeedbackTone(0.02f);
+        path.setFeedback(amounts[run]);
+        float input[64], left[64], right[64];
+        std::uint32_t noise = 1U;
+        double energy = 0.0;
+        for (int block = 0; block < 4500; ++block) {
+            for (float& sample : input) {
+                noise ^= noise << 13; noise ^= noise >> 17; noise ^= noise << 5;
+                sample = block < 60
+                    ? 0.1f * static_cast<std::int32_t>(noise) / 2147483648.0f : 0.0f;
+            }
+            path.process(input, nullptr, left, right, 64);
+            for (float sample : left) {
+                CHECK(std::isfinite(sample) && std::fabs(sample) < 2.0f);
+                if (block >= 3750) energy += sample * sample;
+            }
+        }
+        tails[run] = std::sqrt(energy / (750.0 * 64.0));
+    }
+    std::printf("feedback tails: 75%% %.5f, 100%% %.5f, 150%% %.5f\n",
+                tails[0], tails[1], tails[2]);
+    CHECK(tails[0] < 1.0e-3f);
+    CHECK(tails[1] > 0.02f);
+    CHECK(tails[2] > tails[1]);
+}
+
+void testSharedHitRealignsBothChannels() {
+    // One hit, much quieter on the right. Whether or not that side fires by
+    // itself, both source grids must land together.
+    static capicola_nt::CapicolaStereoLivePath<16384> path;
+    path.init();
+    path.setStretch(0.1767767f);
+    path.setTransientThreshold(2.0f);
+    path.setEnvelopeSmoothing(0.0014f);
+    path.setFade(960.0f);
+    float left[64], right[64], outLeft[64], outRight[64];
+    constexpr int total = 48000 * 8;
+    double means[2] = {};
+    int count = 0;
+    for (int offset = 0; offset < total; offset += 64) {
+        for (int i = 0; i < 64; ++i) {
+            const int sample = offset + i, phase = sample % 24000;
+            const float ramp = 0.6f * sample / total;
+            const float hit = phase < 4000
+                ? std::exp(-phase / 300.0f) * std::sin(0.19635f * sample) : 0.0f;
+            left[i] = ramp + 0.7f * hit;
+            right[i] = ramp + 0.3f * hit;
+        }
+        path.process(left, right, outLeft, outRight, 64);
+        if (offset < total - 12000) continue;
+        for (int i = 0; i < 64; ++i, ++count) {
+            means[0] += outLeft[i];
+            means[1] += outRight[i];
+        }
+    }
+    CHECK(means[0] / count > 0.45);
+    CHECK(std::fabs(means[0] - means[1]) / count < 0.03);
+}
+
 void testFarSparseWindowSeekUsesBoundedFallback() {
     capicola::SparseLine<16384> line;
     line.Init();
@@ -440,6 +610,12 @@ int main() {
     testAsymmetricTransientsKeepStereoSourceTimesClose();
     testLivePitchAndGrainChangesRemainFinite();
     testFeedbackDriveToneAndMixChangesRemainFinite();
+    testStartupWaitsForOneFadeThenFadesIn();
+    testResetDoesNotReplayStoredHistory();
+    testRapidSlicesDoNotClick();
+    testSilenceStaysSilentAtCoarseQuality();
+    testFeedbackRangeKeepsItsMeaning();
+    testSharedHitRealignsBothChannels();
     testFarSparseWindowSeekUsesBoundedFallback();
     std::printf("live path: %s\n", failures == 0 ? "ok" : "FAILED");
     return failures == 0 ? 0 : 1;

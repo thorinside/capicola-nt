@@ -5,8 +5,8 @@ should start with the [installation and user guide](../README.md).
 
 ## Released implementation
 
-This source targets v0.6.1. See the [release notes](RELEASE_NOTES.md) for its
-reused bipolar controls, preset conversion and the upstream v1.0 DSP update.
+This source targets v0.7.0. See the [release notes](RELEASE_NOTES.md) for the
+upstream v1.3.0 DSP update and its audible changes.
 
 | Item | Value |
 | --- | --- |
@@ -60,10 +60,11 @@ At 0 dB and 0% Mix, the round trip is voltage-transparent. No limiter is added,
 and Add mode may raise the final shared-bus level beyond this plug-in's own
 contribution.
 
-The wrapper preserves the upstream stereo guard: if exactly one recorder
-auto-fires in a block and the two source-grid lags differ by more than 48,000
-frames (one second at 48 kHz), it queues a Slice for the other channel. Below
-that threshold the channels retain independent transient timing. A manual Slice
+Stereo coordination is upstream's `StereoAlign` in linked mode, run after both
+recorders each block. When one channel fires, the other follows onto the same
+grid and head at once if they are over 48,000 frames apart, or within a
+12,000-frame window if its own envelope reaches half its keep level. Drift over
+2,400 frames that lasts 96,000 frames also ends in a follow. A manual Slice
 is ignored until the recorder enters `LIVE_EFFECT`, preserving the queued
 startup request while a sample is still waiting for its first frames.
 
@@ -75,8 +76,10 @@ remains audible while the other waits for and buffers its first host block. Type
 objects and scratch buffers are explicitly aligned within those byte
 allocations. Engine reset is constant-time with respect to the large sparse
 rings: it resets their live range and sentinel rather than clearing roughly half
-a megabyte of DRAM. The three persistent shaper tables are initialized directly
-in that storage; the ARM build rejects any function whose static stack
+a megabyte of DRAM. Since upstream v1.3 the recorders only reference their
+keyframe storage, so the adapter owns one persistent 16,384-frame ring per
+channel beside them. It supplies no PCM ring: upstream's pristine playback path
+compiles in but never runs. The ARM build rejects any function whose static stack
 requirement exceeds 1 KiB. The audio callback performs no SD catalogue queries
 or parameter-definition updates. Its only file operation is the bounded host
 stream render, plus one possible reopen for looping or stalled-stream recovery. A stream underrun,
@@ -103,7 +106,7 @@ remain ordinary host parameters on the Performance page. Input Gain is appended
 to the underlying parameter array so every released parameter index remains
 preset-stable.
 
-Upstream v1.0 supports signed pitch-head and stretch-grid rates. **Pitch** and
+Upstream supports signed pitch-head and stretch-grid rates. **Pitch** and
 **Stretch** reuse indices 9 and 10, with raw ranges -10000…10000 and scaling
 by 100. Native Pitch defaults to 5000 (+50%, unity); Stretch still defaults to
 0 (Freeze). Pitch uses the SDK's `kNT_unitHasStrings` presentation so the host
@@ -118,7 +121,7 @@ The host callback formats its supplied value before SD/catalogue checks and
 returns the bounded null-terminated string's actual length. Rate changes
 do not reset the warm processor. The file stream still advances forward.
 Quality retains epsilon 0.1–0.001 even though upstream's new panel uses
-0.03–0.001. The other 24 definitions and every pre-v0.6.0 parameter/page index
+0.08–0.001 and a pristine PCM top half. The other 24 definitions and every pre-v0.6.0 parameter/page index
 remain unchanged. The v0.6.0 appended slots 26 and 27 are removed.
 
 The plug-in starts in original format 1. Missing custom data or a missing marker
@@ -164,9 +167,9 @@ callback permissions are separate evidence. Original-preset detection requires
 no absent-data callback. No actual firmware preset load or listening test was
 performed.
 
-The transient adapter follows upstream v1.0's event semantics. An accepted
+The transient adapter follows upstream's event semantics. An accepted
 natural slice or valid manual Slice fires one block-quantized input pulse;
-startup seeding, pitch flips and the stereo guard do not count. The output
+startup seeding, pitch flips and stereo realignment do not count. The output
 detector fires sample-timed follower pulses. Both are non-retriggerable 480-frame
 (10 ms) pulses and continue across blocks and warm replacement segments. Two
 additional host-sized DRAM arrays hold CV frames. Missing source frames write
@@ -192,8 +195,20 @@ wrapper history:
 
 | Component | Repository | Commit |
 | --- | --- | --- |
-| Capicola | `heavylight-industries/capicola` | `120b0b843c18bda373d96eb79d49805545f61556` |
+| Capicola | `heavylight-industries/capicola` | `551a511c2e9a32a93a7d77d6d05b1e816f3e7f61` |
 | distingNT_API | `expertsleepersltd/distingNT_API` | `cd12d876dbe060859828053efab1cbc98c9df251` |
+
+The build applies four small patches from `patches/capicola` to a copy of the
+upstream headers:
+
+- `0001` replaces 64-bit integer/floating-point conversions whose ARM runtime
+  helpers the NT does not export;
+- `0002` makes the keyframe ring reset constant-time;
+- `0003` bounds incremental ring seeks, falling back to a binary search;
+- `0004` computes the Drive level match from one quarter wave in single
+  precision, giving the same result for a quarter of the work under mapped CV.
+
+The earlier in-place shaper-table patch is gone because v1.3.0 does this itself.
 
 [`SUBMODULES.lock`](../SUBMODULES.lock) is the concise provenance record. The
 [capability audit](CAPABILITY_AUDIT.md) traces every exposed processing control

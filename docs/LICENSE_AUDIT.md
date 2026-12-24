@@ -1,8 +1,8 @@
 # License audit
 
-- Audit date: 2026-08-24
+- Audit date: 2026-12-23
 - Audited wrapper tree: the release tree containing this document
-- Audited upstream revision: Capicola `120b0b843c18bda373d96eb79d49805545f61556`
+- Audited upstream revision: Capicola `551a511c2e9a32a93a7d77d6d05b1e816f3e7f61`
 - Audited platform API revision: distingNT API `cd12d876dbe060859828053efab1cbc98c9df251`
 
 ## Conclusion
@@ -18,7 +18,7 @@ This is a project compliance record, not a general legal opinion.
 | Component | Pinned source | License evidence | Used by plugin |
 |---|---|---|---|
 | Wrapper source and build scripts | this repository | root `LICENSE`, `NOTICE` | Yes |
-| Capicola | `vendor/capicola` at `f0fb61c…` | upstream `LICENSE`; upstream README license section | Yes, header-only DSP core |
+| Capicola | `vendor/capicola` at `551a511…` | upstream `LICENSE`; upstream README license section | Yes, header-only DSP core |
 | distingNT API | `vendor/distingNT_API` at `cd12d87…` | upstream `LICENSE` | Yes, API headers |
 | Alchemy SDK / libDaisy | nested below Capicola | upstream gitlink and README | No |
 

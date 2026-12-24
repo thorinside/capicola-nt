@@ -9,11 +9,13 @@
 #include "Detector.h"
 #include "KeyframeRecorder.h"
 #include "Shapers.h"
+#include "SparseLine.h"
+#include "StereoAlign.h"
 #include "filter.h"
 
 namespace capicola_nt {
 
-// Upstream v1.0 exposes musical events instead of detector gate state.
+// Upstream exposes musical events instead of detector gate state.
 // A running pulse consumes further events without extending or queuing them.
 class TransientPulse {
 public:
@@ -66,7 +68,7 @@ public:
             shapersInitialized_ = true;
         }
         for (int channel = 0; channel < 2; ++channel) {
-            channels_[channel].Init(&shapers_);
+            channels_[channel].Init(rings_[channel], &shapers_);
             channels_[channel].SubmitRequest(capicola::Request::LIVE_EFFECT);
             feedbackFilters_[channel].Init();
             feedbackFilters_[channel].SetControls(0.02f, 0.01f);
@@ -74,6 +76,7 @@ public:
                 feedback_[channel][i] = 0.0f;
             }
         }
+        stereoAlign_.Init();
         outputDetector_.Init();
         feedbackAmount_ = 0.0f;
         mix_ = 1.0f;
@@ -188,7 +191,9 @@ public:
                 for (std::size_t i = 0; i < frames; ++i) {
                     feedbackFilters_[channel].Tick(
                         0.5f * shapers_.ReadSinc(feedback_[channel][i]));
-                    float injection = feedbackFilters_[channel].GetBandpass() *
+                    // Unity-peak band-pass: the recorder now level-matches Drive,
+                    // so 100% stays a loop gain of about one, as in v0.6.x.
+                    float injection = feedbackFilters_[channel].GetNormBandpass() *
                                       feedbackAmount_;
                     if (injection > 1.0f) injection = 1.0f;
                     if (injection < -1.0f) injection = -1.0f;
@@ -209,20 +214,13 @@ public:
             }
         }
 
-        // Preserve upstream's stereo guard: an automatic catch-up on one side
-        // also catches the other side when their source times drift over 1 s.
-        const bool leftFired = channels_[0].FiredThisBlock();
-        const bool rightFired = channels_[1].FiredThisBlock();
-        if (manualSlice || leftFired || rightFired) inputPulse_.fire();
-        if (leftFired != rightFired) {
-            const double leftLag = channels_[0].GridLag();
-            const double rightLag = channels_[1].GridLag();
-            const double drift = leftLag > rightLag
-                ? leftLag - rightLag : rightLag - leftLag;
-            if (drift > 48000.0) {
-                channels_[leftFired ? 1 : 0].SubmitRequest(capicola::Request::SLICE);
-            }
+        // A follow realigns the quiet channel onto the same hit from the next
+        // block. It is not another musical event, so it adds no pulse.
+        if (manualSlice || channels_[0].FiredThisBlock() ||
+            channels_[1].FiredThisBlock()) {
+            inputPulse_.fire();
         }
+        stereoAlign_.Process(channels_[0], channels_[1], static_cast<int>(frames));
 
         // Mirror Capicola's audited panel/CV analysis: the output detector sees
         // the post-mix mono sum while the input analysis comes from the linked
@@ -255,7 +253,11 @@ private:
 
     capicola::Shapers shapers_;
     bool shapersInitialized_ = false;
+    // Recorders only reference their keyframe storage, so it must live as long
+    // as they do. No PCM ring is supplied: Quality plays keyframes only.
+    capicola::SparseLine<RingFrames> rings_[2];
     capicola::KeyframeRecorder<RingFrames> channels_[2];
+    capicola::StereoAlign<RingFrames> stereoAlign_;
     capicola::StateVariable feedbackFilters_[2];
     capicola::Detector outputDetector_;
     float feedback_[2][MaxBlockFrames];

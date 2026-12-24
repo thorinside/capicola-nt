@@ -1621,10 +1621,14 @@ int main() {
         gParameterDefinitionUpdates;
     std::vector<float> restoredBuses(kNT_lastBus * kFrames, 0.0f);
     factory->step(restored, restoredBuses.data(), kFrames / 4);
+    // The engine stays silent until it holds one Fade of input, then fades in.
     double restoredEnergy = 0.0;
-    for (int i = 0; i < kFrames; ++i) {
-        restoredEnergy += std::fabs(restoredBuses[12 * kFrames + i]) +
-                          std::fabs(restoredBuses[13 * kFrames + i]);
+    for (int block = 0; block < 40; ++block) {
+        factory->step(restored, restoredBuses.data(), kFrames / 4);
+        for (int i = 0; i < kFrames; ++i) {
+            restoredEnergy += std::fabs(restoredBuses[12 * kFrames + i]) +
+                              std::fabs(restoredBuses[13 * kFrames + i]);
+        }
     }
     if (gStreamOpenCalls != opensBeforePresetRestore + 1 ||
         gOpenedFolder != 0 || gOpenedSample != 1 ||
@@ -2141,8 +2145,8 @@ int main() {
 
     // All five audited secondary controls must alter their intended linked
     // Capicola/feedback path while the selected sample is the sole source.
-    // Reopening the sample resets both the stream position and engine, making each
-    // signature deterministic and independent of the previous control trial.
+    // Reopening the sample restarts the stream. A steady tone contains no hits,
+    // so one manual Slice exercises Fade and the envelope CV exposes Smoothing.
     auto sampleSignature = [&](int parameter, int value, int feedbackValue,
                                int characterValue) {
         for (int control : secondaryControls) {
@@ -2152,13 +2156,20 @@ int main() {
         values[driveCharacter] = characterValue;
         values[parameter] = value;
         factory->parameterChanged(algorithm, parameter);
+        values[inputEnvelopeOutput] = 17;
         pressSampleLoad();
         double signature = 0.0;
         for (int block = 0; block < 360; ++block) {
+            if (block == 200) {
+                _NT_uiData slice{};
+                slice.controls = kNT_encoderButtonR;
+                factory->customUi(algorithm, slice);
+            }
             factory->step(algorithm, buses.data(), kFrames / 4);
             const float* renderedLeft = buses.data() + 12 * kFrames;
             const float* renderedRight = buses.data() + 13 * kFrames;
             if (block >= 240) {
+                signature += buses[16 * kFrames];
                 for (int i = 0; i < kFrames; ++i) {
                     signature += renderedLeft[i] * (1.0 + i * 0.001) +
                                  renderedRight[i] * (1.7 + i * 0.002);
@@ -2187,6 +2198,7 @@ int main() {
     // Restore audited defaults before continuing the source-isolation checks.
     for (int control : secondaryControls) values[control] = algorithm->parameters[control].def;
     values[feedback] = algorithm->parameters[feedback].def;
+    values[inputEnvelopeOutput] = 0;
     pressSampleLoad();
     settleSampleTransition();
 

@@ -2,7 +2,7 @@
 
 The machine-readable ledger is [`capability-set.json`](capability-set.json).
 The original approved discovery Spec remains immutable historical evidence.
-The owner-approved v0.6.1 update retains the upstream v1.0.0 audit and reuses the
+The v0.7.0 update moves the audited DSP to upstream v1.3.0. It keeps v0.6.1's use of the
 original Pitch and Stretch slots for bipolar controls and one-time preset range
 conversion. The default/display correction sets fresh Pitch to +50% / unity;
 Stretch remains centered at Freeze.
@@ -11,7 +11,7 @@ Stretch remains centered at Freeze.
 
 | Component | Pinned revision | Meaning |
 |---|---|---|
-| Capicola | `120b0b843c18bda373d96eb79d49805545f61556` (tag `v1.0.0`) | Audited portable DSP, signed head/grid rates and event API |
+| Capicola | `551a511c2e9a32a93a7d77d6d05b1e816f3e7f61` (tag `v1.3.0`) | Audited portable DSP, signed head/grid rates and event API |
 | distingNT_API | tag `v1.16.0`, commit `cd12d876dbe060859828053efab1cbc98c9df251` | Delivery SDK baseline |
 | disting NT firmware | exactly `1.16.0` | Delivery/runtime baseline; no other firmware is implied supported |
 | Plug-in API | `kNT_apiVersion13` | Custom UI, sample streaming, 64-bus constants, and dynamic parameter-page support |
@@ -31,8 +31,8 @@ The included user-facing processing capabilities are:
 - **Stretch:** original slot 10 now ranges from -100…+100%, with signed grid rate -1…+1, `sign(x) * abs(x)^2.5` taper and center default 0% / Freeze. Old saved values receive a one-time affine range conversion.
 - **Threshold:** adaptive transient ratio 0–8; the top disables automatic triggers.
 - **Grain Size:** 32–4096 keyframes.
-- **Quality:** preserves NT's analyzer epsilon 0.1 (coarse) to 0.001 (fine) for old presets. Upstream v1.0 changes its panel coarse endpoint to 0.03; the Analyzer itself is unchanged.
-- **Feedback:** loop gain 0–1.5; above 1 is deliberately unstable and upstream clamps injection to +/-1.
+- **Quality:** preserves NT's analyzer epsilon 0.1 (coarse) to 0.001 (fine) for old presets. Upstream's panel coarse endpoint (0.08) and its pristine top half are not used, so no PCM buffer is allocated.
+- **Feedback:** loop gain 0–1.5; above 1 is deliberately unstable and upstream clamps injection to +/-1. The v1.3 unity-peak band-pass keeps 100% at the self-sustain point with default Drive and Character; upstream's 4/3 panel gain is not applied.
 - **Envelope Smoothing:** normalized cutoff 0.00005–0.125 (about 1.2 Hz–3 kHz at 48 kHz).
 - **Fade:** 10–250 ms; one value remains crossfade, wet latency, and trigger-refractory floor.
 - **Drive:** 0.5–4.0, applied to keyframes.
@@ -48,10 +48,10 @@ prevents repeat conversion; no old response curve is retained. The other 24
 parameter definitions and all pre-v0.6.0 indices/pages stay unchanged. The two
 v0.6.0 appended parameters are removed under the owner's compatibility waiver.
 
-The wrapper retains the upstream stereo coordination rule: if exactly one
-channel automatically fires in a block and the source-grid lags differ by more
-than 48,000 frames (one second at 48 kHz), the other channel receives a Slice.
-The two detectors remain independent below this threshold. Switching the
+Stereo coordination is upstream's `StereoAlign` in its default linked mode: the
+quiet channel follows a hit it nearly detected within 250 ms, follows at once
+past one second of drift, and never stays more than 50 ms apart for over two
+seconds. The two detectors otherwise remain independent. Switching the
 custom UI's pot bank requires each pot to cross its current displayed value or
 come within 0.005 on its normalized sweep; initial screen entry retains host
 takeover.
@@ -60,11 +60,11 @@ takeover.
 
 Four upstream signals are eligible for optional output assignment: **Input Transient**, **Output Transient**, **Input Envelope**, and **Output Envelope**. Transients are 0/5 V and envelopes are 0–5 V. Each future selector must include and default to `0`/disconnected. The output transient is analysis-only and never splices the engine.
 
-Upstream v1.0 removes `DetectorGate()` and `Gate()`. The adapter uses actual
+Upstream has no detector gates. The adapter uses actual
 accepted natural/manual slices for Input Transient and kept output-follower
 events for Output Transient, producing non-retriggerable 10 ms pulses. Natural
-detectors have a 150 ms holdoff. Startup, direction flips and stereo guard
-requests are not musical trigger events.
+detectors have a 23 ms holdoff. Startup, direction flips and stereo
+realignment are not musical trigger events.
 
 This count fits the pinned platform's eight physical output buses, but allocation remains optional and must coexist with the two audio outputs. No bus is claimed by default.
 
@@ -95,7 +95,7 @@ EOF or loop boundaries.
 
 ## Deliberate exclusions
 
-The first release does not expose Capicola's Alchemy-panel modulation matrix, a dedicated trigger CV, `KeyframeRecorder` record/play transport states, CPU telemetry, or the engine's uncapped TKEO resonance setter. These are implementation details or excluded controls, not an invitation to create adjacent features.
+The first release does not expose Capicola's Alchemy-panel modulation matrix, a dedicated trigger CV, `KeyframeRecorder` record/play transport states, CPU telemetry, the engine's uncapped TKEO resonance setter, or the v1.3 firmware additions: pristine PCM playback, selectable stereo modes, the feedback comb, and the Contour and Pulse sources. These are implementation details or excluded controls, not an invitation to create adjacent features.
 
 ## Reproduction
 

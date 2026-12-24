@@ -1,6 +1,40 @@
 # Capicola for disting NT release notes
 
-## v0.6.1 (candidate)
+## v0.7.0 (candidate)
+
+Updates the portable Capicola DSP to upstream **v1.3.0**, commit
+`551a511c2e9a32a93a7d77d6d05b1e816f3e7f61`. All 26 parameters keep their slots,
+pages, ranges, defaults and preset meanings, and format 1, format 2 and
+untagged presets load as before. Presets saved here still use format 2.
+
+The new engine changes some sounds:
+
+- **Level:** Drive and Drive Character are now level matched. The default wet
+  signal is about 8 dB quieter than v0.6.1 and sits close to the input level.
+  Turn up downstream gain if a preset relied on the old boost.
+- **Slices:** Hits can now be as little as 23 ms apart instead of 150 ms, and a
+  wobble on a decaying hit no longer counts as a new one. The timing and number
+  of automatic slices and transient pulses can differ on the same material.
+- **Stereo:** Both channels realign to a shared hit, and lasting drift between
+  them ends after two seconds.
+- **Clicks and silence:** Crossfades always run their full length, rapid Slices
+  wait for the running fade, and gaps no longer draw a slow false wave between
+  sounds.
+- **Startup:** After a source change the wet signal is silent for one Fade
+  length and then fades in, instead of briefly playing invalid history.
+- **Feedback:** 100% remains about the point where the loop sustains itself at
+  the default Drive and Drive Character. Upstream's higher panel gain is not
+  used.
+
+The Pristine quality level, stereo modes, feedback comb, and Contour and Pulse
+sources from upstream's hardware firmware are not included.
+
+Validation: the upstream host suite, unmodified and with the four NT patches;
+wrapper DSP and exported-host integration tests; capability and license audits;
+and an inspected Cortex-M7 ARM object. CPU load on a physical NT, firmware
+preset loading and listening have not been checked.
+
+## v0.6.1
 
 Simplifies the upstream v1.0 controls by reusing **Pitch** and **Stretch** in
 their original parameter slots 9 and 10. Both now range from -100% to +100%

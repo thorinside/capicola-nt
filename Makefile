@@ -25,12 +25,13 @@ verify-license:
 test-upstream: $(CAPICOLA_OVERLAY_STAMP)
 	mkdir -p "$(AUDIT_TEST_DIR)"
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror \
-		-Ivendor/capicola/lib \
+		-Ivendor/capicola/lib -Ivendor/capicola/src \
 		vendor/capicola/tests/host/capicola_tests.cpp \
 		-o "$(AUDIT_TEST_DIR)/capicola_tests"
 	"$(AUDIT_TEST_DIR)/capicola_tests"
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror \
-		$(COMMON_INCLUDES) vendor/capicola/tests/host/capicola_tests.cpp \
+		$(COMMON_INCLUDES) -Ivendor/capicola/src \
+		vendor/capicola/tests/host/capicola_tests.cpp \
 		-o "$(AUDIT_TEST_DIR)/capicola_overlay_tests"
 	"$(AUDIT_TEST_DIR)/capicola_overlay_tests"
 

@@ -9,7 +9,7 @@ This is an independently maintained disting NT wrapper around
 [Capicola by Heavylight Industries](https://github.com/heavylight-industries/capicola),
 not an official Heavylight Industries release.
 
-- **Release in this source:** v0.6.1
+- **Release in this source:** v0.7.0
 - **Supported baseline:** disting NT firmware 1.16.0, plug-in API v13
 - **Plug-in GUID:** `ThCa`
 
@@ -206,8 +206,14 @@ response and save an internal format version. All 26 original parameter and
 page positions remain. The two controls appended in v0.6.0 are removed;
 v0.6.0 preset compatibility is outside this update's scope.
 
+At the default Drive and Drive Character, Feedback starts to sustain itself at
+about 100%. Other Drive, Character and Feedback Tone settings move that point.
 Feedback above 100% can grow rapidly and become loud. Reduce Feedback and your
 monitoring level before experimenting in that range.
+
+Drive and Drive Character are level matched: they change the distortion much more
+than the loudness. After a source change the wet signal is silent for one
+**Fade** length, then fades in over another.
 
 At 0 dB Input Gain and 0% Mix, Capicola is level-transparent: the output is the
 same voltage as the selected input. Lower Input Gain when the wet engine sounds
@@ -229,9 +235,10 @@ shows **FREEZE**. Below center the captured history runs in reverse. Grain Size
 changes the distance between adaptive splices. Press the right encoder only
 when you intentionally want a manual Slice to catch up.
 
-Stereo channels follow their own transients. When just one channel catches up
-and their source positions differ by more than one second, Capicola also
-catches up the other channel, preserving the upstream stereo coordination.
+Stereo channels follow their own transients. When a hit slices one channel and
+the other is close to a hit of its own within 250 ms, both realign to it. They
+also realign when one slices while they are more than one second apart, or when
+they stay more than 50 ms apart for two seconds.
 
 ## CV modulation and analysis outputs
 
@@ -255,7 +262,7 @@ outputs replace their selected bus, so do not assign two analysis signals—or a
 analysis signal and an audio output—to the same bus.
 
 Transient pulses do not extend when another event arrives while they are high.
-Upstream v1.0 keeps natural detector events at least 150 ms apart; Fade can
+Upstream v1.3 keeps natural detector events at least 23 ms apart; Fade can
 further limit automatic slices. Startup, direction changes and stereo catch-up
 do not create extra Input Transient pulses.
 

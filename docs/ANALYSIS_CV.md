@@ -17,14 +17,14 @@ The envelope normalization mirrors the upstream analysis path. Input analysis
 combines the linked channel detectors; output analysis observes the post-mix
 stereo sum. Both Live and Sample use these same signals.
 
-Upstream v1.0 replaced detector gates with event counts. The NT adapter emits a
+Upstream provides event counts instead of detector gates. The NT adapter emits a
 480-frame pulse at the pinned 48 kHz rate. A pulse ignores further events while
 high and never queues a delayed retrigger. Input events are quantized to the
 start of their processed block or sample-handoff segment; output follower
-events retain their sample position. A stereo pair of automatic slices counts
-as one event. Startup seeding, pitch direction flips and the stereo catch-up
-guard create no input event. Manual Slice is ignored before processing starts.
-Natural kept events have the upstream 150 ms per-detector holdoff, and Fade can
+events are timed inside the block, to the detector's step of up to four samples. A stereo pair of automatic slices counts
+as one event. Startup seeding, pitch direction flips and stereo realignment
+create no input event. Manual Slice is ignored before processing starts.
+Natural kept events have the upstream 23 ms per-detector holdoff, and Fade can
 further limit automatic slices; manual Slice bypasses those musical holdoffs.
 
 Pulse timers advance even when their bus is disconnected. Missing/invalid

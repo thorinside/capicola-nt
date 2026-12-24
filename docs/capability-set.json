@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "auditStatus": "upstream-v1.0-owner-approved-update",
+  "auditStatus": "upstream-v1.3-owner-approved-update",
   "upstream": {
     "repository": "https://github.com/heavylight-industries/capicola.git",
-    "commit": "120b0b843c18bda373d96eb79d49805545f61556",
-    "tag": "v1.0.0"
+    "commit": "551a511c2e9a32a93a7d77d6d05b1e816f3e7f61",
+    "tag": "v1.3.0"
   },
   "platformBaseline": {
     "firmware": "1.16.0",
@@ -48,7 +48,7 @@
         "vendor/capicola/src/audio/audio_engine.cpp:AudioEngine::SetTransientThreshold",
         "vendor/capicola/lib/Detector.h:void SetThreshold"
       ],
-      "ntLimit": "Shared by input and output detectors. Upstream v1.0 enforces a 150 ms kept-event holdoff per detector; only accepted input events trigger a splice, with the additional Fade refractory floor."
+      "ntLimit": "Shared by input and output detectors. Upstream v1.3 enforces a 23 ms kept-event holdoff per detector and requires the envelope to rise from a dip; only accepted input events trigger a splice, with the additional Fade refractory floor."
     },
     {
       "id": "grainSize",
@@ -69,7 +69,7 @@
         "vendor/capicola/src/audio/audio_engine.cpp:AudioEngine::SetQuality",
         "vendor/capicola/lib/Analyzer.h:void SetThreshold"
       ],
-      "ntLimit": "The legacy NT epsilon range 0.1 to 0.001 and clockwise=finer direction are retained for presets; upstream v1.0 changes only its panel coarse endpoint to 0.03, not the Analyzer algorithm."
+      "ntLimit": "The legacy NT epsilon range 0.1 to 0.001 and clockwise=finer direction are retained for presets; upstream's panel coarse endpoint (0.08) and its pristine PCM top half are not used, and no PCM buffer is allocated."
     },
     {
       "id": "feedback",
@@ -79,7 +79,7 @@
         "vendor/capicola/src/main.cpp:VirtualKnob feedback",
         "vendor/capicola/src/audio/audio_engine.cpp:AudioEngine::SetFeedback"
       ],
-      "ntLimit": "Shared stereo control; values above 1.0 are intentionally unstable, with upstream injection clamped to +/-1."
+      "ntLimit": "Shared stereo control; values above 1.0 are intentionally unstable, with upstream injection clamped to +/-1. Uses the v1.3 unity-peak band-pass so 100% stays the self-sustain point at default Drive and Character; upstream's 4/3 panel gain is not applied."
     },
     {
       "id": "envelopeSmoothing",
@@ -110,7 +110,7 @@
         "vendor/capicola/src/main.cpp:SecValue",
         "vendor/capicola/src/audio/audio_engine.cpp:AudioEngine::SetDrive"
       ],
-      "ntLimit": "Applied to sparse keyframes, shared by both channels."
+      "ntLimit": "Applied to sparse keyframes and level matched with Drive Character, shared by both channels."
     },
     {
       "id": "driveCharacter",

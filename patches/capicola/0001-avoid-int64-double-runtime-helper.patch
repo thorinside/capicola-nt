@@ -1,30 +1,38 @@
-diff --git a/Analyzer.h b/Analyzer.h
 --- a/Analyzer.h
 +++ b/Analyzer.h
-@@ -4,3 +4,4 @@
+@@ -3,6 +3,7 @@
+ #include <DeluxeLine.h>   // raw input ring + B-spline front end (CubicResult)
  #include <SparseLine.h>   // shared sparse keyframe buffer (Keyframe/Window)
  #include <cmath>
 +#include <capicola_nt/int64_to_double.h>
  #include <cstdint>
-@@ -62,3 +63,3 @@ public:
+ 
+ namespace capicola {
+@@ -103,12 +104,12 @@
+     bool   IsEmpty()       const { return sparseCount == 0; }
+     bool   IsFull()        const { return sparseCount >= bufsz - 1; }
      float  SampleRate()    const { return fs; }
 -    double Seconds()       const { return (double)rawCount / fs; }
 +    double Seconds()       const { return capicola_nt::int64ToDouble(rawCount) / fs; }
      Keyframe* GetLatest()        { return sparse->GetLatest(); }
-@@ -68,3 +69,3 @@ public:
+ 
+     // Furthest raw-sample time a reader may safely reach: last written sample
+     // minus one block. The only wire from writer to reader.
 -    double LiveEdge(int blockSize) const { return (double)(rawCount - 1 - blockSize); }
 +    double LiveEdge(int blockSize) const { return capicola_nt::int64ToDouble(rawCount - 1 - blockSize); }
--
-+
+ 
      // Local record-edge bandwidth: 1 / raw-sample interval between the two
-@@ -93,4 +94,4 @@ public:
+     // latest keyframes (x fs for Hz). 0 when there is no interval yet.
+@@ -134,7 +135,7 @@
+         Keyframe* lastFrame = sparse->GetLatest();
+         Keyframe kf;
          kf.value = mostRecent.value;
 -        kf.time  = (rawCount > 0) ? (double)(rawCount - 1) : 0.0;
 +        kf.time  = (rawCount > 0) ? capicola_nt::int64ToDouble(rawCount - 1) : 0.0;
--
-+
+ 
          float valueDiff = std::abs(mostRecent.value - lastFrame->value);
-@@ -108,6 +109,6 @@ public:
+ 
+@@ -187,7 +188,7 @@
          if (crossedD1 && valueDiff > threshold) {
              // Fractional peak location between the two front-end taps.
              float  alpha = std::abs(older.d1) / (std::abs(older.d1) + std::abs(mostRecent.d1));
@@ -32,14 +40,66 @@ diff --git a/Analyzer.h b/Analyzer.h
 +            double index = capicola_nt::int64ToDouble(rawCount - 2) + alpha;
              if (std::abs(index - lastFrame->time) > 1.0) {
                  kf.time  = index;
-@@ -132,3 +133,3 @@ public:
+                 kf.value = raw.ReadBSpline(3.0f - alpha);
+@@ -209,11 +210,11 @@
+     // block-rate reconstruction error. Does NOT advance the write head. Returns
+     // true iff a frame was written.
      bool GuardKeyframe(double maxGap) {
 -        if ((double)rawCount - sparse->GetLatest()->time <= maxGap)
 +        if (capicola_nt::int64ToDouble(rawCount) - sparse->GetLatest()->time <= maxGap)
              return false;
-@@ -136,4 +137,4 @@ public:
          Keyframe kf;
-         kf.value = mostRecent.value;
+         kf.value = silent ? 0.0f : mostRecent.value;   // (a silence stays true zero)
 -        kf.time  = (rawCount > 0) ? (double)(rawCount - 1) : 0.0;
 +        kf.time  = (rawCount > 0) ? capicola_nt::int64ToDouble(rawCount - 1) : 0.0;
          sparse->Write(kf);
+         sparseCount++;
+         return true;
+--- a/Granule.h
++++ b/Granule.h
+@@ -2,6 +2,7 @@
+ 
+ #include <SparseLine.h>
+ #include <PcmRing.h>
++#include <capicola_nt/int64_to_double.h>
+ 
+ namespace capicola {
+ 
+@@ -367,7 +368,8 @@
+         bool go = lead > leash;
+         const double ds = distance.uniform < 0.0 ? -distance.uniform : distance.uniform;
+         if (ds > kSparseMin
+-            && ds * ds > (double)leash * kDistPerK * kDistPerK * (double)(lead < 1 ? 1 : lead))
++            && ds * ds > (double)leash * kDistPerK * kDistPerK
++                         * capicola_nt::int64ToDouble(lead < 1 ? 1 : lead))
+             go = true;
+         if (hold > 0) { hold--; go = false; }
+         if (!splicing && go) {
+--- a/KeyframeRecorder.h
++++ b/KeyframeRecorder.h
+@@ -6,6 +6,7 @@
+ #include <Shapers.h>     // tabulated waveshapers (optional; Init(nullptr) = clean)
+ #include <cstddef>
+ #include <cstdint>
++#include <capicola_nt/int64_to_double.h>
+ 
+ // Profiling (the bench image): a cycle counter the firmware provides, so each
+ // stage of a block can be timed. Elsewhere the stamps compile to nothing.
+@@ -194,7 +195,7 @@
+     void Punch(bool hit = false) {
+         liveG ^= 1;
+         Granule<bufsz>& g = granule[liveG];
+-        double tap = (double)analyzer.WriteHead() - (double)curFade;
++        double tap = capicola_nt::int64ToDouble(analyzer.WriteHead()) - (double)curFade;
+         const double edge = g.GetLiveEdge().uniform - (double)kEdgeMargin;
+         if (tap > edge) tap = edge;
+         const float ramp = (curFade < 1.0f) ? 1.0f : curFade;
+@@ -549,7 +550,7 @@
+                 // until then, then the grain at the tap, faded in.
+                 if (!liveSeeded) {
+                     pendingSeed = pendingHit = pendingFollow = false;
+-                    if (analyzer.WriteHead() >= (int64_t)curFade + 2 * (int64_t)size) {
++                    if (analyzer.WriteHead() >= (int64_t)(int32_t)curFade + 2 * (int64_t)size) {
+                         granule[liveG].Retrigger();
+                         granule[liveG].SetPitch(curPitch);
+                         xGain      = 1.0f;
