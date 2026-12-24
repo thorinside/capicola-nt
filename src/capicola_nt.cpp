@@ -21,6 +21,8 @@ namespace {
 // This ring supports the audited maximum 4096-keyframe grain while retaining
 // additional source history. The two rings live in host-provided DRAM.
 constexpr int kRingFrames = 16384;
+// Pristine's captured audio per channel: 30 s at 48 kHz, also in DRAM.
+constexpr uint32_t kHistoryFrames = 1440000U;
 constexpr float kSamplePlaybackGain = 8.0f;
 constexpr float kDspFullScaleVolts = 5.0f;
 constexpr float kNtVoltsToDsp = 1.0f / kDspFullScaleVolts;
@@ -69,6 +71,7 @@ enum Parameter {
     kParamStereoMode,
     kParamCombSize,
     kParamCombSpread,
+    kParamPristine,
     kNumParameters,
 };
 
@@ -151,6 +154,8 @@ static const _NT_parameter kParameterTemplate[] = {
      .unit = kNT_unitPercent, .scaling = kNT_scaling100, .enumStrings = nullptr},
     {.name = "Comb Spread", .min = 0, .max = 10000, .def = 0,
      .unit = kNT_unitPercent, .scaling = kNT_scaling100, .enumStrings = nullptr},
+    {.name = "Pristine", .min = 0, .max = 10000, .def = 0,
+     .unit = kNT_unitPercent, .scaling = kNT_scaling100, .enumStrings = nullptr},
 };
 
 static const uint8_t kPerformanceParameters[] = {
@@ -160,6 +165,7 @@ static const uint8_t kPerformanceParameters[] = {
     kParamThreshold,
     kParamGrainSize,
     kParamQuality,
+    kParamPristine,
     kParamFeedback,
     kParamEnvelopeSmoothing,
     kParamFade,
@@ -271,6 +277,8 @@ void calculateRequirements(_NT_algorithmRequirements& requirements,
     requirements.sram = sizeof(Algorithm) + alignof(Algorithm) - 1U;
     requirements.dram = alignof(SourceProcessor) - 1U +
                         sizeof(SourceProcessor) +
+                        alignof(int16_t) - 1U +
+                        2U * kHistoryFrames * sizeof(int16_t) +
                         3U * (alignof(float) - 1U) +
                         2U * NT_globals.streamBufferSizeBytes +
                         2U * NT_globals.maxFramesPerStep * sizeof(_NT_frame) +
@@ -319,8 +327,12 @@ _NT_algorithm* construct(const _NT_algorithmMemoryPtrs& memory,
 
     uint8_t* cursor = alignPointer(memory.dram, alignof(SourceProcessor));
     algorithm->processor = new (cursor) SourceProcessor();
-    resetProcessor(algorithm);
     cursor += sizeof(SourceProcessor);
+    cursor = alignPointer(cursor, alignof(int16_t));
+    algorithm->processor->setHistoryStorage(
+        reinterpret_cast<int16_t*>(cursor), kHistoryFrames);
+    cursor += 2U * kHistoryFrames * sizeof(int16_t);
+    resetProcessor(algorithm);
     cursor = alignPointer(cursor, alignof(float));
     algorithm->streamBuffer = cursor;
     cursor += NT_globals.streamBufferSizeBytes;
@@ -474,6 +486,10 @@ void applyProcessingControls(Algorithm* algorithm) {
             case kParamQuality:
                 algorithm->processor->setQuality(
                     0.1f - static_cast<float>(algorithm->v[parameter]) * 0.00099f);
+                break;
+            case kParamPristine:
+                algorithm->processor->setPristine(
+                    secondaryNorm(algorithm->v[parameter]));
                 break;
             case kParamFeedback:
                 algorithm->processor->setFeedback(
@@ -954,6 +970,7 @@ void parameterChanged(_NT_algorithm* base, int parameter) {
         case kParamStereoMode:
         case kParamCombSize:
         case kParamCombSpread:
+        case kParamPristine:
             algorithm->processingControlsApplied = false;
             break;
         default:

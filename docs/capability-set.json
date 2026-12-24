@@ -69,7 +69,18 @@
         "vendor/capicola/src/audio/audio_engine.cpp:AudioEngine::SetQuality",
         "vendor/capicola/lib/Analyzer.h:void SetThreshold"
       ],
-      "ntLimit": "The legacy NT epsilon range 0.1 to 0.001 and clockwise=finer direction are retained for presets; upstream's panel coarse endpoint (0.08) and its pristine PCM top half are not used, and no PCM buffer is allocated."
+      "ntLimit": "The legacy NT epsilon range 0.1 to 0.001 and clockwise=finer direction are retained for presets; upstream's panel coarse endpoint (0.08) and its blend to pristine PCM in the top half of the knob are not used. Pristine is a separate control."
+    },
+    {
+      "id": "pristine",
+      "label": "Pristine",
+      "range": "0 to 1 share of the captured PCM, 0=keyframes only",
+      "upstreamEvidence": [
+        "vendor/capicola/src/audio/audio_engine.cpp:AudioEngine::SetPcm",
+        "vendor/capicola/lib/KeyframeRecorder.h:void SetPcm",
+        "vendor/capicola/lib/PcmRing.h:bool Holds"
+      ],
+      "ntLimit": "Appended index 29, raw 0 to 10000 with percentage scaling 100 and default 0. Records 1,440,000 signed 16-bit samples per channel (30 s at 48 kHz) in instance DRAM, continuously and in both sources. The capture clips at normalized full scale (5 V in Live). Heads outside the valid history play keyframes; the NT overlay fades that change over 960 samples."
     },
     {
       "id": "feedback",

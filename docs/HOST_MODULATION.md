@@ -12,6 +12,7 @@ The upstream processing controls plus the wrapper gain trim are ordinary NT para
 - Threshold
 - Grain Size
 - Quality
+- Pristine
 - Feedback
 - Envelope Smoothing
 - Fade

@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <limits>
+#include <vector>
 
 #include "capicola_nt/int64_to_double.h"
 #include "capicola_nt/preset_format.h"
@@ -402,6 +403,13 @@ void testFeedbackDriveToneAndMixChangesRemainFinite() {
     }
 }
 
+// Captured-audio storage for tests that raise Pristine.
+template <typename Path>
+void giveHistory(Path& path, std::vector<std::int16_t>& storage, std::uint32_t frames) {
+    storage.resize(2U * frames);
+    path.setHistoryStorage(storage.data(), frames);
+}
+
 void testStartupWaitsForOneFadeThenFadesIn() {
     static capicola_nt::CapicolaStereoLivePath<16384> path;
     path.init();
@@ -429,8 +437,12 @@ void testResetDoesNotReplayStoredHistory() {
     // The keyframe rings persist and reset in constant time, so their old
     // contents must be unreachable after init().
     static capicola_nt::CapicolaStereoLivePath<4096> used, fresh;
+    static std::vector<std::int16_t> usedHistory, freshHistory;
+    giveHistory(used, usedHistory, 48000U);
+    giveHistory(fresh, freshHistory, 48000U);
     fresh.init();
     used.init();
+    used.setPristine(1.0f);
     used.setFeedback(1.0f);
     used.setCombSize(1.0f);
     float input[64], left[64], right[64], expected[64], expectedRight[64];
@@ -447,6 +459,7 @@ void testResetDoesNotReplayStoredHistory() {
         path->setStretch(-0.5f);
         path->setPitchRate(-1.5f);
         path->setDriveCharacter(1.0f);
+        path->setPristine(0.7f);
         path->setFeedback(0.9f);
         path->setCombSize(0.7f);
         path->setCombSpread(0.5f);
@@ -511,10 +524,14 @@ void testFeedbackRangeKeepsItsMeaning() {
     // At the default Drive and Character, 100% is where the loop starts to
     // sustain itself: below it a burst dies away, above it stays bounded.
     static capicola_nt::CapicolaStereoLivePath<16384> path;
+    static std::vector<std::int16_t> history;
+    giveHistory(path, history, 48000U);
     const float amounts[] = {0.75f, 1.0f, 1.5f};
+    for (float pristine : {0.0f, 1.0f}) {
     float tails[3] = {};
     for (int run = 0; run < 3; ++run) {
         path.init();
+        path.setPristine(pristine);
         path.setTransientThreshold(1.0e9f);
         path.setFade(960.0f);
         path.setDriveCharacter(1.0f);
@@ -537,11 +554,13 @@ void testFeedbackRangeKeepsItsMeaning() {
         }
         tails[run] = std::sqrt(energy / (750.0 * 64.0));
     }
-    std::printf("feedback tails: 75%% %.5f, 100%% %.5f, 150%% %.5f\n",
-                tails[0], tails[1], tails[2]);
+    std::printf("feedback tails at pristine %.0f: 75%% %.5f, 100%% %.5f, 150%% %.5f\n",
+                pristine, tails[0], tails[1], tails[2]);
     CHECK(tails[0] < 1.0e-3f);
-    CHECK(tails[1] > 0.02f);
+    // Without Drive's shaping the captured audio falls just short of it.
+    if (pristine == 0.0f) CHECK(tails[1] > 0.02f);
     CHECK(tails[2] > tails[1]);
+    }
 }
 
 void testSharedHitRealignsBothChannels() {
@@ -618,6 +637,8 @@ void testCombOnlyActsWithSizeAndFeedback() {
 
 void testCombStaysBoundedAtFullFeedback() {
     static capicola_nt::CapicolaStereoLivePath<16384> path;
+    static std::vector<std::int16_t> history;
+    giveHistory(path, history, 96000U);
     path.init();
     path.setFeedback(1.5f);
     path.setDriveCharacter(1.0f);
@@ -631,6 +652,7 @@ void testCombStaysBoundedAtFullFeedback() {
             path.setGrainSize(32 << (step % 8));
             path.setFeedbackTone(step % 2 == 0 ? 0.02f : 0.9f);
             path.setStereoMode((step / 5) % 4);
+            path.setPristine((step / 3) % 3 * 0.5f);
         }
         for (int i = 0; i < 64; ++i) {
             left[i] = noiseSample(noise);
@@ -761,9 +783,14 @@ void testStereoModeChangesAreClean() {
     // Uneven blocks, as Sample playback can produce. Freeze would hold any
     // audio decoded in the wrong format, so a centred input must stay centred.
     static capicola_nt::CapicolaStereoLivePath<16384> path;
+    static std::vector<std::int16_t> history;
+    giveHistory(path, history, 48000U);
     const int lengths[] = {4, 64, 1, 128, 20};
+    for (float pristine : {0.0f, 0.5f, 1.0f})
     for (float stretch : {1.0f, 0.0f}) {
         path.init();
+        // Steady across every restart, so the readers must be reconnected.
+        path.setPristine(pristine);
         path.setTransientThreshold(1.0e9f);
         path.setStretch(stretch);
         path.setFade(480.0f);
@@ -787,11 +814,199 @@ void testStereoModeChangesAreClean() {
                 if (block % 150 > 120) late = std::fmax(late, std::fabs(left[i]));
             }
         }
-        std::printf("stereo mode changes at stretch %.0f: worst step %.4f, peak %.3f\n",
-                    stretch, worstStep, worstPeak);
+        std::printf("stereo mode changes at stretch %.0f, pristine %.1f: worst step %.4f, peak %.3f\n",
+                    stretch, pristine, worstStep, worstPeak);
         CHECK(worstStep < 0.04f);
         CHECK(worstPeak < 0.75f);
         CHECK(late > 0.3f);
+    }
+}
+
+using PristinePath = capicola_nt::CapicolaStereoLivePath<16384>;
+constexpr std::uint32_t kReleaseHistoryFrames = 1440000U;
+
+void testPristineBlendsFromKeyframesToCapturedAudio() {
+    // A coarse analysis bends a sine; the captured audio does not. What a
+    // best-fit sine leaves over therefore measures how much of each plays.
+    static PristinePath path, withoutHistory;
+    static std::vector<std::int16_t> history;
+    giveHistory(path, history, 96000U);
+    double residuals[3] = {};
+    for (int step = 0; step < 3; ++step) {
+        for (auto* each : {&path, &withoutHistory}) {
+            each->init();
+            each->setTransientThreshold(1.0e9f);
+            each->setQuality(0.1f);
+            each->setPristine(step * 0.5f);
+        }
+        const double frequency = 0.0123;
+        double sine = 0.0, cosine = 0.0, energy = 0.0;
+        float input[64], left[64], right[64], expected[64], expectedRight[64];
+        for (int block = 0; block < 1500; ++block) {
+            for (int i = 0; i < 64; ++i) {
+                const double phase = frequency * (block * 64 + i);
+                input[i] = static_cast<float>(0.4 * std::sin(phase) + 0.1 * std::sin(3.0 * phase));
+            }
+            path.process(input, nullptr, left, right, 64);
+            withoutHistory.process(input, nullptr, expected, expectedRight, 64);
+            for (int i = 0; i < 64; ++i) {
+                CHECK(left[i] == right[i]);
+                // At 0% recording runs, but nothing of it may be heard.
+                if (step == 0) CHECK(left[i] == expected[i]);
+            }
+            if (block < 500) continue;
+            for (int i = 0; i < 64; ++i) {
+                const double phase = frequency * (block * 64 + i);
+                sine += left[i] * std::sin(phase);
+                cosine += left[i] * std::cos(phase);
+                energy += left[i] * left[i];
+            }
+        }
+        const double count = 1000.0 * 64.0;
+        const double power = 2.0 * (sine * sine + cosine * cosine) / (count * count);
+        // The third harmonic belongs to the input: 0.1 peak, 0.005 power.
+        residuals[step] = std::fabs(energy / count - power - 0.005);
+        if (step == 2) CHECK(std::fabs(std::sqrt(2.0 * power) - 0.4) < 0.002);
+    }
+    std::printf("pristine 0/50/100%%: power off the input's %.2e / %.2e / %.2e\n",
+                residuals[0], residuals[1], residuals[2]);
+    CHECK(residuals[2] < 1.0e-4 && residuals[0] > 1.0e-3);
+    CHECK(residuals[2] < residuals[1] && residuals[1] < residuals[0]);
+}
+
+void testPristineChangesRampAndLeaveNoTrace() {
+    static PristinePath path, untouched;
+    static std::vector<std::int16_t> history;
+    giveHistory(path, history, 96000U);
+    for (auto* each : {&path, &untouched}) {
+        each->init();
+        each->setTransientThreshold(1.0e9f);
+        each->setDriveCharacter(0.0f); // Quake differs most from the captured audio.
+        each->setStretch(0.3f);
+    }
+    float input[64], left[64], right[64], expected[64], expectedRight[64];
+    float previous = 0.0f, worstStep = 0.0f, difference = 0.0f;
+    for (int block = 0; block < 3000; ++block) {
+        // Full switches both ways, some reversed halfway through the ramp.
+        const int cycle = block % 100;
+        const bool up = cycle < 40 || (cycle >= 47 && cycle < 60);
+        path.setPristine(block >= 200 && up ? 1.0f : 0.0f);
+        for (int i = 0; i < 64; ++i) {
+            input[i] = 0.7f * std::sin(0.006f * (block * 64 + i));
+        }
+        path.process(input, nullptr, left, right, 64);
+        untouched.process(input, nullptr, expected, expectedRight, 64);
+        for (int i = 0; i < 64; ++i) {
+            if (block > 30) worstStep = std::fmax(worstStep, std::fabs(left[i] - previous));
+            previous = left[i];
+            difference = std::fmax(difference, std::fabs(left[i] - expected[i]));
+            // 960 samples after the last change only the keyframes are left.
+            if (cycle >= 76) CHECK(left[i] == expected[i]);
+        }
+    }
+    std::printf("pristine switched: worst step %.4f, difference %.3f\n", worstStep, difference);
+    CHECK(difference > 0.1f);
+    CHECK(worstStep < 0.03f);
+}
+
+void testPristineFallsBackCleanlyAtTheHistoryEdge() {
+    // Two seconds of history make every kind of head reach the edge soon.
+    // Quake at low Drive is far from the captured waveform, so an abrupt
+    // switch between them steps by up to 1.5.
+    static PristinePath path, keyframes;
+    static std::vector<std::int16_t> history;
+    giveHistory(path, history, 96000U);
+    struct Case { const char* name; float stretch, pitch; };
+    const Case cases[] = {
+        {"freeze", 0.0f, 1.0f}, {"frozen, held", 0.0f, 0.0f}, {"frozen, reversed", 0.0f, -2.0f},
+        {"slow", 0.1f, 1.0f}, {"slow, low", 0.05f, 0.3f}, {"slow, reversed", 0.1f, -1.0f},
+        {"grid reversed", -0.2f, 1.0f}, {"both reversed", -0.2f, -1.0f},
+    };
+    for (const Case& test : cases) {
+        for (float pristine : {0.5f, 1.0f}) {
+            for (auto* each : {&path, &keyframes}) {
+                each->init();
+                each->setTransientThreshold(1.0e9f);
+                each->setDriveCharacter(0.0f);
+                each->setDrive(1.0f);
+                each->setFade(1884.0f);
+            }
+            path.setPristine(pristine);
+            // Up to 256 frames: the largest block the wrapper accepts.
+            float input[256], left[256], right[256], expected[256], expectedRight[256];
+            float previous = 0.0f, reference = 0.0f, worst = 0.0f, worstReference = 0.0f;
+            float early = 0.0f;
+            for (int block = 0; block < 1500; ++block) {
+                if (block == 190) {
+                    for (auto* each : {&path, &keyframes}) {
+                        each->setStretch(test.stretch);
+                        each->setPitchRate(test.pitch);
+                    }
+                }
+                for (int i = 0; i < 256; ++i) {
+                    const float sample = static_cast<float>(block * 256 + i);
+                    input[i] = 0.45f * std::sin(0.00537f * sample) +
+                               0.25f * std::sin(0.00881f * sample);
+                }
+                path.process(input, nullptr, left, right, 256);
+                keyframes.process(input, nullptr, expected, expectedRight, 256);
+                for (int i = 0; i < 256; ++i) {
+                    if (block > 20) {
+                        worst = std::fmax(worst, std::fabs(left[i] - previous));
+                        worstReference = std::fmax(worstReference, std::fabs(expected[i] - reference));
+                    }
+                    previous = left[i];
+                    reference = expected[i];
+                    if (block < 400) early = std::fmax(early, std::fabs(left[i] - expected[i]));
+                }
+            }
+            std::printf("history edge, %s at %.0f%%: worst step %.4f (keyframes %.4f)\n",
+                        test.name, 100.0f * pristine, worst, worstReference);
+            CHECK(early > 0.1f);
+            CHECK(worst < worstReference + 0.004f);
+        }
+    }
+}
+
+void testPristineReachesThirtySeconds() {
+    // The released buffer size. Two seconds in, Freeze pins the heads near one
+    // moment, which leaves the history 30 s later.
+    static PristinePath path, keyframes;
+    static std::vector<std::int16_t> history;
+    giveHistory(path, history, kReleaseHistoryFrames);
+    for (float pitch : {1.0f, -1.0f}) {
+        for (auto* each : {&path, &keyframes}) {
+            each->init();
+            each->setTransientThreshold(1.0e9f);
+            each->setDriveCharacter(0.0f);
+        }
+        path.setPristine(1.0f);
+        float input[64], left[64], right[64], expected[64], expectedRight[64];
+        float inside = 0.0f, beyond = 0.0f;
+        for (int block = 0; block < 750 * 34; ++block) {
+            if (block == 750 * 2) {
+                for (auto* each : {&path, &keyframes}) {
+                    each->setStretch(0.0f);
+                    each->setPitchRate(pitch);
+                }
+            }
+            for (int i = 0; i < 64; ++i) {
+                input[i] = 0.6f * std::sin(0.0054f * (block * 64 + i));
+            }
+            path.process(input, nullptr, left, right, 64);
+            keyframes.process(input, nullptr, expected, expectedRight, 64);
+            const bool last = block >= 750 * 30 && block < 750 * 31;
+            const bool lost = block >= 750 * 33;
+            for (int i = 0; i < 64; ++i) {
+                const float difference = std::fabs(left[i] - expected[i]);
+                if (last) inside = std::fmax(inside, difference);
+                if (lost) beyond = std::fmax(beyond, difference);
+            }
+        }
+        std::printf("history at pitch %.0f: %.3f from keyframes before 30 s, %.3f after\n",
+                    pitch, inside, beyond);
+        CHECK(inside > 0.1f);
+        CHECK(beyond == 0.0f);
     }
 }
 
@@ -845,6 +1060,10 @@ int main() {
     testLockedModeSlicesBothSides();
     testMidSideAndMonoImage();
     testStereoModeChangesAreClean();
+    testPristineBlendsFromKeyframesToCapturedAudio();
+    testPristineChangesRampAndLeaveNoTrace();
+    testPristineFallsBackCleanlyAtTheHistoryEdge();
+    testPristineReachesThirtySeconds();
     testFarSparseWindowSeekUsesBoundedFallback();
     std::printf("live path: %s\n", failures == 0 ? "ok" : "FAILED");
     return failures == 0 ? 0 : 1;

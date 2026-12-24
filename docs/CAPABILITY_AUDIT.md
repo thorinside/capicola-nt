@@ -31,7 +31,8 @@ The included user-facing processing capabilities are:
 - **Stretch:** original slot 10 now ranges from -100…+100%, with signed grid rate -1…+1, `sign(x) * abs(x)^2.5` taper and center default 0% / Freeze. Old saved values receive a one-time affine range conversion.
 - **Threshold:** adaptive transient ratio 0–8; the top disables automatic triggers.
 - **Grain Size:** 32–4096 keyframes.
-- **Quality:** preserves NT's analyzer epsilon 0.1 (coarse) to 0.001 (fine) for old presets. Upstream's panel coarse endpoint (0.08) and its pristine top half are not used, so no PCM buffer is allocated.
+- **Quality:** preserves NT's analyzer epsilon 0.1 (coarse) to 0.001 (fine) for old presets. Upstream's panel coarse endpoint (0.08) and its blend to pristine PCM in the top half of the knob are not used; Pristine is a separate control.
+- **Pristine:** 0–1 share of the captured 16-bit audio, default 0. Uses upstream's `PcmRing` and 960-sample ramp with 1,440,000 samples per channel (30 s at 48 kHz). Heads outside that history play keyframes.
 - **Feedback:** loop gain 0–1.5; above 1 is deliberately unstable and upstream clamps injection to +/-1. The v1.3 unity-peak band-pass keeps 100% at the self-sustain point with default Drive and Character; upstream's 4/3 panel gain is not applied.
 - **Envelope Smoothing:** normalized cutoff 0.00005–0.125 (about 1.2 Hz–3 kHz at 48 kHz).
 - **Fade:** 10–250 ms; one value remains crossfade, wet latency, and trigger-refractory floor.
@@ -98,7 +99,7 @@ EOF or loop boundaries.
 
 ## Deliberate exclusions
 
-The first release does not expose Capicola's Alchemy-panel modulation matrix, a dedicated trigger CV, `KeyframeRecorder` record/play transport states, CPU telemetry, the engine's uncapped TKEO resonance setter, or the v1.3 firmware additions: pristine PCM playback, the comb's modulation page, and the Contour and Pulse sources. These are implementation details or excluded controls, not an invitation to create adjacent features.
+The first release does not expose Capicola's Alchemy-panel modulation matrix, a dedicated trigger CV, `KeyframeRecorder` record/play transport states, CPU telemetry, the engine's uncapped TKEO resonance setter, or the v1.3 firmware additions: the comb's modulation page, and the Contour and Pulse sources. These are implementation details or excluded controls, not an invitation to create adjacent features.
 
 ## Reproduction
 

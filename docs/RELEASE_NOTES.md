@@ -3,7 +3,7 @@
 ## v0.7.0 (candidate)
 
 Updates the portable Capicola DSP to upstream **v1.3.0**, commit
-`551a511c2e9a32a93a7d77d6d05b1e816f3e7f61`, and adds three controls. All 26
+`551a511c2e9a32a93a7d77d6d05b1e816f3e7f61`, and adds four controls. All 26
 existing parameters keep their slots, ranges, defaults and preset meanings, and
 format 1, format 2 and untagged presets load as before. Presets saved here still
 use format 2.
@@ -13,11 +13,14 @@ New controls on the **Performance** page, all without effect by default:
 - **Stereo Mode** (slot 26): Linked, Locked, Mid/Side or Mono.
 - **Comb Size** (slot 27): a tuned echo inside the feedback loop; 0% is off.
 - **Comb Spread** (slot 28): spreads that echo into a cloud of repeats.
+- **Pristine** (slot 29, beside Quality): blends towards a 16-bit recording of
+  the last 30 seconds of input, unaffected by Drive. Older audio plays as before.
 
 Older presets load with their neutral defaults, except those saved with v0.6.0.
 That release kept two since-removed controls in slots 26 and 27, so check Stereo
 Mode and Comb Size after loading one of its presets. The comb adds about 65 KB of
-DRAM per instance.
+DRAM per instance and Pristine's recording adds 5,760,000 bytes (5.49 MiB),
+which is reserved even at 0%.
 
 The new engine changes some sounds:
 
@@ -40,13 +43,14 @@ The new engine changes some sounds:
   the default Drive and Drive Character. Upstream's higher panel gain is not
   used.
 
-The Pristine quality level, comb modulation page, and Contour and Pulse sources
-from upstream's hardware firmware are not included.
+The comb modulation page and the Contour and Pulse sources from upstream's
+hardware firmware are not included.
 
-Validation: the upstream host suite, unmodified and with the five NT patches;
+Validation: the upstream host suite, unmodified and with the seven NT patches;
 wrapper DSP and exported-host integration tests; capability and license audits;
-and an inspected Cortex-M7 ARM object. CPU load on a physical NT, firmware
-preset loading and listening have not been checked.
+and an inspected Cortex-M7 ARM object. CPU load and memory with one and
+two instances on a physical NT, firmware preset loading and listening have not
+been checked.
 
 ## v0.6.1
 

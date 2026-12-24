@@ -5,10 +5,12 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 
 #include "AdaptiveComb.h"
 #include "Detector.h"
 #include "KeyframeRecorder.h"
+#include "PcmRing.h"
 #include "Shapers.h"
 #include "SparseLine.h"
 #include "StereoAlign.h"
@@ -70,6 +72,16 @@ enum StereoMode {
 template <int RingFrames, int MaxBlockFrames = 256>
 class CapicolaStereoLivePath {
 public:
+    // Construction only: this clears the whole buffer, which holds
+    // framesPerChannel samples for each channel and must outlive the path.
+    // Without it, Pristine has no effect.
+    void setHistoryStorage(std::int16_t* samples, std::uint32_t framesPerChannel) {
+        for (int channel = 0; channel < 2; ++channel) {
+            history_[channel].Init(samples + channel * framesPerChannel, framesPerChannel);
+        }
+        hasHistory_ = true;
+    }
+
     void init() {
         // Tabulation is construction-time work; source changes only reset the
         // bounded realtime state and must not rebuild the tables.
@@ -78,7 +90,8 @@ public:
             shapersInitialized_ = true;
         }
         for (int channel = 0; channel < 2; ++channel) {
-            channels_[channel].Init(rings_[channel], &shapers_);
+            channels_[channel].Init(rings_[channel], &shapers_,
+                                    hasHistory_ ? &history_[channel] : nullptr);
             channels_[channel].SubmitRequest(capicola::Request::LIVE_EFFECT);
             feedbackCombs_[channel].Init();
             for (int i = 0; i < MaxBlockFrames; ++i) {
@@ -125,6 +138,12 @@ public:
 
     void setQuality(float epsilon) {
         for (auto& channel : channels_) channel.SetThreshold(epsilon);
+    }
+
+    // 0 plays the keyframes, 1 the captured audio. Changes ramp over up to
+    // 960 samples, and a head outside the captured history plays keyframes.
+    void setPristine(float share) {
+        for (auto& channel : channels_) channel.SetPcm(share);
     }
 
     void setFeedback(float amount) {
@@ -370,9 +389,11 @@ private:
 
     capicola::Shapers shapers_;
     bool shapersInitialized_ = false;
-    // Recorders only reference their keyframe storage, so it must live as long
-    // as they do. No PCM ring is supplied: Quality plays keyframes only.
+    // Recorders only reference their keyframe and captured-audio storage, so
+    // both must live as long as they do.
     capicola::SparseLine<RingFrames> rings_[2];
+    capicola::PcmRing history_[2];
+    bool hasHistory_ = false;
     capicola::KeyframeRecorder<RingFrames> channels_[2];
     capicola::StereoAlign<RingFrames> stereoAlign_;
     capicola::StateVariable feedbackFilters_[2];

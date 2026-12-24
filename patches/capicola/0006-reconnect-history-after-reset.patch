@@ -1,0 +1,13 @@
+--- a/KeyframeRecorder.h
++++ b/KeyframeRecorder.h
+@@ -180,6 +180,10 @@
+         }
+         granule[0].Init(*sparse, 0.0);
+         granule[1].Init(*sparse, 0.0);
++        // Init drops the PCM. ReadPairT hands it back only while the share
++        // moves, so a reset at a steady share would read a null ring.
++        granule[0].SetPcm(pcmRing, pcmW);
++        granule[1].SetPcm(pcmRing, pcmW);
+         liveG = 0;
+         xGain = 1.0f;
+         xStep = 0.0f;

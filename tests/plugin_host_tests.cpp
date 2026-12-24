@@ -763,11 +763,12 @@ bool testReleasedParameterAndPagePrefixes() {
         {"Stereo Mode", 0, 3, 0, kNT_unitEnum, 0},
         {"Comb Size", 0, 10000, 0, kNT_unitPercent, kNT_scaling100},
         {"Comb Spread", 0, 10000, 0, kNT_unitPercent, kNT_scaling100},
+        {"Pristine", 0, 10000, 0, kNT_unitPercent, kNT_scaling100},
     };
     const char* stereoModes[] = {"Linked", "Locked", "Mid/Side", "Mono"};
-    if (plugin.requirements.numParameters != 29 || plugin.values[9] != 5000 ||
+    if (plugin.requirements.numParameters != 30 || plugin.values[9] != 5000 ||
         plugin.values[10] != 0) return false;
-    for (int i = 0; i < 29; ++i) {
+    for (int i = 0; i < 30; ++i) {
         const auto& actual = plugin.algorithm->parameters[i];
         const auto& expected = released[i];
         if (std::strcmp(actual.name, expected.name) != 0 ||
@@ -784,11 +785,11 @@ bool testReleasedParameterAndPagePrefixes() {
             }
         } else if (actual.enumStrings != nullptr) return false;
     }
-    const uint8_t performance[] = {25,9,10,11,12,13,14,15,16,17,18,19,26,20,27,28};
+    const uint8_t performance[] = {25,9,10,11,12,13,29,14,15,16,17,18,19,26,20,27,28};
     const uint8_t source[] = {6,7,8};
     const uint8_t routing[] = {0,1,2,3,4,5,21,22,23,24};
     const uint8_t* indices[] = {performance, source, routing};
-    const int counts[] = {16,3,10};
+    const int counts[] = {17,3,10};
     const char* names[] = {"Performance", "Source", "Routing"};
     const auto* pages = plugin.algorithm->parameterPages;
     if (pages->numPages != 3) return false;
@@ -1031,6 +1032,7 @@ bool testOlderPresetsLeaveAppendedControlsNeutral() {
         reused.set("Stereo Mode", 3);
         reused.set("Comb Size", 8000);
         reused.set("Comb Spread", 6000);
+        reused.set("Pristine", 10000);
         for (int block = 0; block < 400; ++block) {
             for (int i = 0; i < 2 * kFrames; ++i) {
                 reused.buses[i] = std::sin(0.04f * (block * kFrames + i));
@@ -1056,8 +1058,9 @@ bool testOlderPresetsLeaveAppendedControlsNeutral() {
         reference.set("Stereo Mode", 0);
         reference.set("Comb Size", 0);
         reference.set("Comb Spread", 0);
+        reference.set("Pristine", 0);
         if (renderDifference(reused, reference) != 0.0) return false;
-        for (int i = 26; i < 29; ++i) {
+        for (int i = 26; i < 30; ++i) {
             if (reused.values[i] != 0 || reused.baseValues[i] != 0) return false;
         }
       }
@@ -1074,6 +1077,7 @@ bool testNewerPresetsRestoreAppendedControls() {
             original.set("Stereo Mode", 2);
             original.set("Comb Size", 5500);
             original.set("Comb Spread", 2500);
+            original.set("Pristine", 3700);
             if (stepped) original.step();
             HostJson custom = original.save();
             const std::vector<int16_t> saved = original.baseValues;
@@ -1083,7 +1087,7 @@ bool testNewerPresetsRestoreAppendedControls() {
             if (!customFirst && !restored.restore(custom)) return false;
             restored.step();
             if (restored.values[26] != 2 || restored.values[27] != 5500 ||
-                restored.values[28] != 2500 ||
+                restored.values[28] != 2500 || restored.values[29] != 3700 ||
                 restored.save().members[0].value != 2) return false;
 
             HostPlugin reference(false);
@@ -1091,6 +1095,7 @@ bool testNewerPresetsRestoreAppendedControls() {
             reference.set("Stereo Mode", 2);
             reference.set("Comb Size", 5500);
             reference.set("Comb Spread", 2500);
+            reference.set("Pristine", 3700);
             reference.step();
             if (renderDifference(restored, reference) != 0.0) return false;
             neutral.set("Feedback", 90);
@@ -1104,7 +1109,7 @@ bool testAppendedControlsFollowMappingWithoutCallbacks() {
     struct Mapping { const char* name; int value; };
     for (const Mapping& mapping : {Mapping{"Stereo Mode", 1}, Mapping{"Stereo Mode", 2},
                                    Mapping{"Stereo Mode", 3}, Mapping{"Comb Size", 6000},
-                                   Mapping{"Comb Spread", 9000}}) {
+                                   Mapping{"Comb Spread", 9000}, Mapping{"Pristine", 7000}}) {
         HostPlugin mapped, notified, untouched;
         for (HostPlugin* plugin : {&mapped, &notified, &untouched}) {
             plugin->set("Feedback", 90);
@@ -1127,6 +1132,88 @@ bool testAppendedControlsFollowMappingWithoutCallbacks() {
         if (renderDifference(again, untouched) < 10.0) return false;
     }
     return true;
+}
+
+float worstLevel(HostPlugin& plugin, int blocks) {
+    float worst = 0.0f;
+    for (int block = 0; block < blocks; ++block) {
+        plugin.step();
+        for (int i = 0; i < kFrames; ++i) {
+            worst = std::fmax(worst, std::fmax(std::fabs(plugin.output(i, 0)),
+                                               std::fabs(plugin.output(i, 1))));
+        }
+    }
+    return worst;
+}
+
+bool testPristineHistoryAcrossLoopsFilesAndSources() {
+    // The recorded history belongs to the engine's timeline, not to a file.
+    HostPlugin plugin;
+    plugin.set("Pristine", 10000);
+    plugin.set("Threshold", 100);
+    plugin.set("Source", 1);
+    gStreamOpenCalls = 0;
+    // Three one-second loops: 330 whole cycles, so the wrap is seamless.
+    float previous = 0.0f, worstStep = 0.0f;
+    for (int block = 0; block < 2400; ++block) {
+        plugin.step();
+        for (int i = 0; i < kFrames; ++i) {
+            if (block > 200) {
+                worstStep = std::fmax(worstStep, std::fabs(plugin.output(i) - previous));
+            }
+            previous = plugin.output(i);
+        }
+    }
+    // 8 V at 330 Hz moves 0.346 V per frame.
+    if (gStreamOpenCalls < 3 || worstStep > 0.36f) return false;
+
+    // A frozen sound outlives a file change.
+    plugin.set("Stretch", 0);
+    if (worstLevel(plugin, 200) < 7.0f) return false;
+    plugin.set("Folder", 1);
+    worstLevel(plugin, 200);
+    if (gOpenedFolder != 1 || worstLevel(plugin, 1200) < 7.0f) return false;
+
+    // Switching to Live clears it: with silent inputs nothing may remain.
+    std::fill(plugin.buses.begin(), plugin.buses.begin() + 2 * kFrames, 0.0f);
+    plugin.set("Source", 0);
+    worstLevel(plugin, 20);
+    if (worstLevel(plugin, 1500) != 0.0f) return false;
+
+    // A stereo recording change clears it too, at a steady blend. Freeze held
+    // the silent start above, so slice to catch up with the new input.
+    plugin.set("Stretch", 10000);
+    _NT_uiData slice{};
+    slice.controls = kNT_encoderButtonR;
+    plugin.ui(slice);
+    for (int block = 0; block < 400; ++block) {
+        for (int i = 0; i < 2 * kFrames; ++i) {
+            plugin.buses[i] = 3.0f * std::sin(0.05f * (block * kFrames + i % kFrames));
+        }
+        plugin.step();
+    }
+    plugin.set("Stretch", 0);
+    if (worstLevel(plugin, 200) < 1.0f) return false;
+    std::fill(plugin.buses.begin(), plugin.buses.begin() + 2 * kFrames, 0.0f);
+    plugin.set("Stereo Mode", 2);
+    worstLevel(plugin, 20);
+    return worstLevel(plugin, 1500) == 0.0f;
+}
+
+bool testInstancesKeepSeparateHistories() {
+    HostPlugin loud, silent;
+    for (HostPlugin* plugin : {&loud, &silent}) plugin->set("Pristine", 10000);
+    for (int block = 0; block < 800; ++block) {
+        for (int i = 0; i < 2 * kFrames; ++i) {
+            loud.buses[i] = 3.0f * std::sin(0.05f * (block * kFrames + i));
+        }
+        loud.step();
+        silent.step();
+        for (int i = 0; i < kFrames; ++i) {
+            if (silent.output(i) != 0.0f) return false;
+        }
+    }
+    return worstLevel(loud, 1) > 1.0f;
 }
 
 bool testMigrationUsesBaseValuesAndCommonOffset() {
@@ -1592,7 +1679,10 @@ int main() {
 
     _NT_algorithmRequirements requirements{};
     factory->calculateRequirements(requirements, nullptr);
-    if (requirements.dram >= 1024U * 1024U ||
+    // 30 s of 16-bit stereo at 48 kHz, and well under 1 MiB for the rest.
+    constexpr uint32_t kHistoryBytes = 5760000U;
+    if (requirements.dram < kHistoryBytes ||
+        requirements.dram - kHistoryBytes >= 1024U * 1024U ||
         requirements.dtc < 2U * NT_globals.streamSizeBytes) {
         return fail("sample source did not reserve two fixed streaming slots");
     }
@@ -1636,6 +1726,7 @@ int main() {
     const int stereoMode = findParameter(algorithm, count, "Stereo Mode");
     const int combSize = findParameter(algorithm, count, "Comb Size");
     const int combSpread = findParameter(algorithm, count, "Comb Spread");
+    const int pristine = findParameter(algorithm, count, "Pristine");
     const int inputTransientOutput = findParameter(
         algorithm, count, "Input Transient output");
     const int outputTransientOutput = findParameter(
@@ -1649,7 +1740,7 @@ int main() {
         pitch < 0 || stretch < 0 || threshold < 0 || grain < 0 || quality < 0 ||
         feedback < 0 || envelopeSmoothing < 0 || fade < 0 || drive < 0 ||
         driveCharacter < 0 || mix < 0 || feedbackTone < 0 || inputGain < 0 ||
-        stereoMode < 0 || combSize < 0 || combSpread < 0 ||
+        stereoMode < 0 || combSize < 0 || combSpread < 0 || pristine != 29 ||
         inputTransientOutput < 0 || outputTransientOutput < 0 ||
         inputEnvelopeOutput < 0 || outputEnvelopeOutput < 0) {
         return fail("expected performance, source, and routing parameters are unavailable");
@@ -1678,7 +1769,7 @@ int main() {
     const int auditedControls[] = {
         pitch, stretch, threshold, grain, quality, feedback,
         envelopeSmoothing, fade, drive, driveCharacter, mix, feedbackTone,
-        inputGain, stereoMode, combSize, combSpread,
+        inputGain, stereoMode, combSize, combSpread, pristine,
     };
     int audioInputParameters = 0;
     for (int parameter = 0; parameter < count; ++parameter) {
@@ -2927,6 +3018,12 @@ int main() {
     }
     if (!testAppendedControlsFollowMappingWithoutCallbacks()) {
         return fail("mapping did not reach an appended control");
+    }
+    if (!testPristineHistoryAcrossLoopsFilesAndSources()) {
+        return fail("captured history clicked, was lost, or outlived its source");
+    }
+    if (!testInstancesKeepSeparateHistories()) {
+        return fail("two instances shared captured history");
     }
     if (!testTransientBusPulseTimingAndUnavailableSource()) {
         return fail("transient bus pulse timing/reset is incorrect");

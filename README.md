@@ -178,6 +178,7 @@ continuous controls are on the NT **Performance** parameter page.
 | Threshold | 0–100% | 22% | Sets the automatic transient threshold; 100% disables automatic triggers |
 | Grain Size | 32–4096 | 128 | Sets the analysis grain length in keyframes |
 | Quality | 0–100% | 100% | Moves from coarse to fine analysis |
+| Pristine | 0–100% | 0% | Blends from the analysed sound to the recorded audio itself |
 | Feedback | 0–150% | 0% | Feeds processed audio back into the engine |
 | Envelope Smoothing | 0–100% | 42.59% | Moves from slower/smoother to faster envelope tracking |
 | Fade | 0–100% | 21.53% | Maps from a short 10 ms fade to a long 250 ms fade |
@@ -210,9 +211,31 @@ their saved positions. The two controls appended in v0.6.0 are removed;
 v0.6.0 preset compatibility is outside this update's scope.
 
 At the default Drive and Drive Character, Feedback starts to sustain itself at
-about 100%. Other Drive, Character, Feedback Tone and comb settings move that point.
+about 100%, or slightly above it with Pristine up. Other Drive, Character, Feedback Tone and comb settings move that point.
 Feedback above 100% can grow rapidly and become loud. Reduce Feedback and your
 monitoring level before experimenting in that range.
+
+### Pristine
+
+Capicola normally rebuilds the sound from the points its analysis keeps, shaped
+by **Drive** and **Drive Character**. **Pristine** blends towards a 16-bit
+recording of the input instead: at 100% you hear only that recording, still
+moved by Pitch, Stretch, Grain Size and Slice. Quality still sets how closely
+the sound is analysed, which also decides where grains splice. Drive and Drive
+Character have no effect on the recorded part.
+
+- Capicola always keeps the last 30 seconds of its input (at 48 kHz), even at
+  0%, so you can raise Pristine during a Freeze. This is not a limit on sample
+  length.
+- Audio older than that fades to the normal analysed sound over 20 ms.
+- Looping or changing samples keeps the recording. Switching between Live and
+  Sample clears it, and so does switching Stereo Mode between Linked or Locked
+  and Mid/Side or Mono.
+- The recording clips above full scale, which is 5 V in Live mode. Lower
+  **Input Gain** if a hot signal sounds clipped at high Pristine settings.
+- Changes glide over up to 20 ms, so Pristine can be modulated.
+
+Each instance uses about 6.3 MB of the NT's DRAM, most of it for this recording.
 
 ### Stereo Mode
 
@@ -240,8 +263,8 @@ material, and lengths over about 170 ms are halved until they fit.
 **Comb Spread** has no effect while Comb Size is 0%. At 0% all eight echoes land
 together as one clean repeat. Turning it up moves them to uneven times.
 
-Presets saved before these three controls existed load with Linked stereo and
-the comb off. The exception is a preset saved with v0.6.0, whose removed controls
+Presets saved before Pristine, Stereo Mode and the comb existed load with
+Pristine at 0%, Linked stereo and the comb off. The exception is a preset saved with v0.6.0, whose removed controls
 used the same slots: check Stereo Mode and Comb Size after loading one.
 
 ### Level and startup

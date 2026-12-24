@@ -84,8 +84,25 @@ writing its line while Feedback is up so that it comes on with history. When
 Feedback reaches zero, the comb history and band-pass state are dropped so a
 later rise cannot replay them.
 
-A preset without slots 26–28 leaves them at their constructed defaults (Linked,
-0%, 0%), which reproduce the engine without these controls exactly. They need no
+**Pristine** (slot 29) sets the share of upstream's `PcmRing` in every head read,
+through its own 960-sample ramp. Each channel's ring holds 1,440,000 signed
+16-bit samples, 30 s at 48 kHz, in instance DRAM that is reserved and cleared at
+construction. Both rings record on every processed frame, even at 0%, in step
+with the keyframe timeline, and are emptied with it in constant time. History
+therefore survives stream loops, file handoffs and underruns, and ends on a
+source switch, a stop or a change between left/right and mid/side recording. In
+the mid/side modes the rings hold the mid and side signals. The capture clips at
+normalized full scale, 5 V in Live, as upstream's does; feedback is recorded with
+the input.
+
+A head outside the valid history plays keyframes. Upstream switches between the
+two from one sample to the next, which stepped by up to 1.5 of full scale in host
+tests. Here a head starts a 960-sample fade 3,200 samples before the writer can
+overtake it, enough for a head at -2× and one block. Until the ring first wraps
+nothing is overwritten, so only reversing heads need that margin.
+
+A preset without slots 26–29 leaves them at their constructed defaults (Linked,
+0%, 0%, 0%), which reproduce the engine without these controls exactly. They need no
 new format version, and older plug-in versions can still read the format tag.
 
 All persistent DSP, stream, and block storage comes from the memory supplied at
@@ -98,8 +115,8 @@ allocations. Engine reset is constant-time with respect to the large sparse
 rings: it resets their live range and sentinel rather than clearing roughly half
 a megabyte of DRAM. Since upstream v1.3 the recorders only reference their
 keyframe storage, so the adapter owns one persistent 16,384-frame ring per
-channel beside them. It supplies no PCM ring: upstream's pristine playback path
-compiles in but never runs. The ARM build rejects any function whose static stack
+channel beside them. The captured-audio rings follow the engine in the same
+allocation. The engine takes 559,056 bytes and the captured audio 5,760,000. The ARM build rejects any function whose static stack
 requirement exceeds 1 KiB. The audio callback performs no SD catalogue queries
 or parameter-definition updates. Its only file operation is the bounded host
 stream render, plus one possible reopen for looping or stalled-stream recovery. A stream underrun,
@@ -122,9 +139,9 @@ normalized sweep. The bank-press callback itself does not write pot values.
 Targets follow current host or pending UI values while pickup is pending;
 normal host takeover still handles initial screen entry. All twelve upstream
 continuous processing controls and the wrapper's Input Gain
-remain ordinary host parameters on the Performance page, as do Stereo Mode, Comb
-Size and Comb Spread. Input Gain (25), Stereo Mode (26), Comb Size (27) and Comb
-Spread (28) are appended to the underlying parameter array so every released
+remain ordinary host parameters on the Performance page, as do Pristine, Stereo Mode,
+Comb Size and Comb Spread. Input Gain (25), Stereo Mode (26), Comb Size (27), Comb
+Spread (28) and Pristine (29) are appended to the underlying parameter array so every released
 parameter index remains preset-stable. The page array shows them beside related
 controls instead.
 
@@ -143,7 +160,7 @@ The host callback formats its supplied value before SD/catalogue checks and
 returns the bounded null-terminated string's actual length. Rate changes
 do not reset the warm processor. The file stream still advances forward.
 Quality retains epsilon 0.1–0.001 even though upstream's new panel uses
-0.08–0.001 and a pristine PCM top half. The other 24 definitions and every pre-v0.6.0 parameter/page index
+0.08–0.001 and blends to PCM in its top half. The other 24 definitions and every pre-v0.6.0 parameter/page index
 remain unchanged. The v0.6.0 appended slots 26 and 27 are removed.
 
 The plug-in starts in original format 1. Missing custom data or a missing marker
@@ -220,7 +237,7 @@ wrapper history:
 | Capicola | `heavylight-industries/capicola` | `551a511c2e9a32a93a7d77d6d05b1e816f3e7f61` |
 | distingNT_API | `expertsleepersltd/distingNT_API` | `cd12d876dbe060859828053efab1cbc98c9df251` |
 
-The build applies five small patches from `patches/capicola` to a copy of the
+The build applies seven small patches from `patches/capicola` to a copy of the
 upstream headers:
 
 - `0001` replaces 64-bit integer/floating-point conversions whose ARM runtime
@@ -231,7 +248,11 @@ upstream headers:
   precision, giving the same result for a quarter of the work under mapped CV;
 - `0005` makes the feedback comb's reset constant-time by treating unwritten
   history as silence, and expresses its logarithmic glide through `powf`, since
-  the NT is not known to export `logf` or `expf`.
+  the NT is not known to export `logf` or `expf`;
+- `0006` reconnects both readers to the captured audio on every recorder reset.
+  Upstream does so only while the share is moving, so a reset at a steady
+  nonzero share dereferences a null ring;
+- `0007` fades a head to the keyframes before it leaves the captured audio.
 
 The earlier in-place shaper-table patch is gone because v1.3.0 does this itself.
 
@@ -256,7 +277,7 @@ verifies that it is an ELF32 little-endian ARM relocatable object exporting
 The upstream suite runs against both the untouched vendor headers and the NT
 overlay, including reverse grid movement, backward-head fade completion,
 back-edge re-anchoring, direction-change bounds, detector holdoff and small-ring
-fuzz. Factory tests check all 29 definitions and page positions, one-time conversion of
+fuzz. Factory tests check all 30 definitions and page positions, one-time conversion of
 old values with a skipped or empty custom-state callback, both custom-state/
 parameter restore orders, fresh center defaults, new mapped-rate behavior in
 both sources, BASE versus mapped values, common parameter offsets, exactly-once
