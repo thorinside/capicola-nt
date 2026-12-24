@@ -9,7 +9,7 @@ This is an independently maintained disting NT wrapper around
 [Capicola by Heavylight Industries](https://github.com/heavylight-industries/capicola),
 not an official Heavylight Industries release.
 
-- **Release in this source:** v0.7.0
+- **Release in this source:** v1.3.0
 - **Supported baseline:** disting NT firmware 1.16.0, plug-in API v13
 - **Plug-in GUID:** `ThCa`
 

@@ -2,7 +2,7 @@
 
 The machine-readable ledger is [`capability-set.json`](capability-set.json).
 The original approved discovery Spec remains immutable historical evidence.
-The v0.7.0 update moves the audited DSP to upstream v1.3.0. It keeps v0.6.1's use of the
+This release audits the upstream v1.3.0 DSP. It keeps v0.6.1's use of the
 original Pitch and Stretch slots for bipolar controls and one-time preset range
 conversion. The default/display correction sets fresh Pitch to +50% / unity;
 Stretch remains centered at Freeze.

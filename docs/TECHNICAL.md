@@ -5,7 +5,7 @@ should start with the [installation and user guide](../README.md).
 
 ## Released implementation
 
-This source targets v0.7.0. See the [release notes](RELEASE_NOTES.md) for the
+This source targets v1.3.0. See the [release notes](RELEASE_NOTES.md) for the
 upstream v1.3.0 DSP update and its audible changes.
 
 | Item | Value |

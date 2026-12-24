@@ -1,6 +1,9 @@
 # Capicola for disting NT release notes
 
-## v0.7.0 (candidate)
+## v1.3.0
+
+This release adopts the upstream Capicola DSP version number, jumping from
+v0.6.1 to v1.3.0.
 
 Updates the portable Capicola DSP to upstream **v1.3.0**, commit
 `551a511c2e9a32a93a7d77d6d05b1e816f3e7f61`, and adds four controls. All 26
