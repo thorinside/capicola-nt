@@ -1010,6 +1010,154 @@ void testPristineReachesThirtySeconds() {
     }
 }
 
+// Runs `path` beside the same engine without history. Quake at low Drive keeps
+// the two sources far apart, so any abrupt switch between them stands out.
+struct EdgeSteps { float worst, reference; };
+
+template <typename Controls>
+EdgeSteps edgeSteps(PristinePath& path, PristinePath& keyframes, float pristine,
+                    int blockFrames, int totalFrames, Controls controls) {
+    for (auto* each : {&path, &keyframes}) {
+        each->init();
+        each->setTransientThreshold(1.0e9f);
+        each->setDriveCharacter(0.0f);
+        each->setDrive(1.0f);
+        each->setFade(1884.0f);
+    }
+    path.setPristine(pristine);
+    EdgeSteps steps{0.0f, 0.0f};
+    float input[256], left[256], right[256], expected[256], expectedRight[256];
+    float previous = 0.0f, reference = 0.0f;
+    for (int clock = 0; clock < totalFrames; clock += blockFrames) {
+        controls(clock);
+        for (int i = 0; i < blockFrames; ++i) {
+            const float sample = static_cast<float>(clock + i);
+            input[i] = 0.45f * std::sin(0.00537f * sample + 1.2f) +
+                       0.25f * std::sin(0.00881f * sample);
+        }
+        path.process(input, nullptr, left, right, blockFrames);
+        keyframes.process(input, nullptr, expected, expectedRight, blockFrames);
+        for (int i = 0; i < blockFrames; ++i) {
+            // Skip the fade-in, where neither has settled.
+            if (clock >= 6144) {
+                steps.worst = std::fmax(steps.worst, std::fabs(left[i] - previous));
+                steps.reference = std::fmax(steps.reference, std::fabs(expected[i] - reference));
+            }
+            previous = left[i];
+            reference = expected[i];
+        }
+    }
+    return steps;
+}
+
+void testPristineFirstWrapHasNoStep() {
+    // Frozen from the start, a held or slow head sits where the writer arrives
+    // when the ring first fills.
+    static PristinePath path, keyframes;
+    static std::vector<std::int16_t> history;
+    for (std::uint32_t frames : {96000U, kReleaseHistoryFrames}) {
+        giveHistory(path, history, frames);
+        for (float pristine : {0.5f, 1.0f}) {
+            for (float pitch : {0.0f, 0.1f, 0.3f, 0.5f}) {
+                // The full-size buffer takes the two cases that stepped most.
+                if (frames == kReleaseHistoryFrames && pitch != 0.0f && pitch != 0.3f) continue;
+                const EdgeSteps steps = edgeSteps(
+                    path, keyframes, pristine, 256, static_cast<int>(frames) + 48000,
+                    [&](int clock) {
+                        if (clock != 0) return;
+                        for (auto* each : {&path, &keyframes}) {
+                            each->setStretch(0.0f);
+                            each->setPitchRate(pitch);
+                        }
+                    });
+                std::printf("first wrap at %u frames, pitch %.1f, %.0f%%: worst step %.4f (keyframes %.4f)\n",
+                            frames, pitch, 100.0f * pristine, steps.worst, steps.reference);
+                CHECK(steps.worst < steps.reference + 0.004f);
+            }
+        }
+    }
+}
+
+void testControlChangesNearTheHistoryEdgeHaveNoStep() {
+    static PristinePath path, keyframes;
+    static std::vector<std::int16_t> history;
+    giveHistory(path, history, 96000U);
+    const auto set = [&](float stretch, float pitch) {
+        for (auto* each : {&path, &keyframes}) {
+            each->setStretch(stretch);
+            each->setPitchRate(pitch);
+        }
+    };
+    const auto setMode = [&](int mode) {
+        for (auto* each : {&path, &keyframes}) each->setStereoMode(mode);
+    };
+    const auto check = [](const char* name, EdgeSteps steps) {
+        std::printf("history edge, %s: worst step %.4f (keyframes %.4f)\n",
+                    name, steps.worst, steps.reference);
+        CHECK(steps.worst < steps.reference + 0.004f);
+    };
+
+    // A splice after the restart must not reuse the fade of one before it.
+    check("stereo change", edgeSteps(path, keyframes, 1.0f, 256, 240128, [&](int clock) {
+        if (clock == 48128) set(0.0f, -1.21f);
+        if (clock == 144128) setMode(capicola_nt::kStereoMidSide);
+    }));
+
+    // Reversing a held head sends it off the start of the timeline.
+    check("held, then reversed", edgeSteps(path, keyframes, 1.0f, 256, 60160, [&](int clock) {
+        if (clock == 0) set(0.0f, 0.0f);
+        if (clock == 6144) set(0.0f, -1.0f);
+    }));
+
+    // The fade is not tracked at 0%, so raising Pristine must look again.
+    EdgeSteps raised{0.0f, 0.0f};
+    for (int at = 95232; at <= 96000; at += 128) {
+        const EdgeSteps steps = edgeSteps(path, keyframes, 1.0f, 64, 100032, [&](int clock) {
+            if (clock == 0) set(0.0f, 0.0f);
+            if (clock == 48000) path.setPristine(0.0f);
+            if (clock == at) path.setPristine(1.0f);
+        });
+        if (steps.worst > raised.worst) raised = steps;
+    }
+    check("raised again", raised);
+
+    // Arbitrary pitch, stretch, stereo and Pristine changes over 14 s.
+    std::uint32_t state = 0;
+    const auto next = [&state] {
+        state ^= state << 13U;
+        state ^= state >> 17U;
+        state ^= state << 5U;
+        return state;
+    };
+    const auto between = [&](float low, float high) {
+        return low + (high - low) * static_cast<float>(next() % 10001U) / 10000.0f;
+    };
+    int stepped = 0;
+    for (std::uint32_t seed = 1; seed <= 24; ++seed) {
+        state = seed * 2654435761U | 1U;
+        const int blockFrames = 32 << (next() % 4U);
+        int due = 0;
+        const EdgeSteps steps = edgeSteps(path, keyframes, 1.0f, blockFrames, 672000, [&](int clock) {
+            if (clock < due) return;
+            due = clock + static_cast<int>(between(4000.0f, 90000.0f));
+            float stretch = between(-1.0f, 1.0f);
+            float pitch = between(-2.0f, 2.0f);
+            if (next() % 4U == 0) stretch = 0.0f;
+            if (next() % 4U == 0) pitch = 0.0f;
+            set(stretch, pitch);
+            if (next() % 4U == 0) setMode(static_cast<int>(next() % 4U));
+            if (seed % 3U == 0) path.setPristine(next() % 3U ? 1.0f : 0.0f);
+        });
+        if (steps.worst >= steps.reference + 0.004f) {
+            ++stepped;
+            std::printf("history edge, schedule %u: worst step %.4f (keyframes %.4f)\n",
+                        seed, steps.worst, steps.reference);
+        }
+    }
+    std::printf("history edge, random schedules: %d of 24 stepped\n", stepped);
+    CHECK(stepped == 0);
+}
+
 void testFarSparseWindowSeekUsesBoundedFallback() {
     capicola::SparseLine<16384> line;
     line.Init();
@@ -1064,6 +1212,8 @@ int main() {
     testPristineChangesRampAndLeaveNoTrace();
     testPristineFallsBackCleanlyAtTheHistoryEdge();
     testPristineReachesThirtySeconds();
+    testPristineFirstWrapHasNoStep();
+    testControlChangesNearTheHistoryEdgeHaveNoStep();
     testFarSparseWindowSeekUsesBoundedFallback();
     std::printf("live path: %s\n", failures == 0 ? "ok" : "FAILED");
     return failures == 0 ? 0 : 1;

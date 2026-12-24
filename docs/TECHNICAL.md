@@ -98,8 +98,12 @@ the input.
 A head outside the valid history plays keyframes. Upstream switches between the
 two from one sample to the next, which stepped by up to 1.5 of full scale in host
 tests. Here a head starts a 960-sample fade 3,200 samples before the writer can
-overtake it, enough for a head at -2× and one block. Until the ring first wraps
-nothing is overwritten, so only reversing heads need that margin.
+overtake it, enough for a head at -2× and one block. The margin applies before
+the ring first wraps too, because held and slow heads are overtaken as soon as it
+does; a reversing head also keeps it from the start of the timeline. A head
+seated by a splice, a direction change or a rise of Pristine from 0% is silent
+at first, so it takes its side of the edge afresh rather than inheriting an
+older fade.
 
 A preset without slots 26–29 leaves them at their constructed defaults (Linked,
 0%, 0%, 0%), which reproduce the engine without these controls exactly. They need no
