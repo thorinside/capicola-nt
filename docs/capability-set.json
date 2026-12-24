@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "auditStatus": "upstream-v1.0-owner-approved-update",
+  "auditStatus": "upstream-v1.3-owner-approved-update",
   "upstream": {
     "repository": "https://github.com/heavylight-industries/capicola.git",
-    "commit": "120b0b843c18bda373d96eb79d49805545f61556",
-    "tag": "v1.0.0"
+    "commit": "551a511c2e9a32a93a7d77d6d05b1e816f3e7f61",
+    "tag": "v1.3.0"
   },
   "platformBaseline": {
     "firmware": "1.16.0",
@@ -48,7 +48,7 @@
         "vendor/capicola/src/audio/audio_engine.cpp:AudioEngine::SetTransientThreshold",
         "vendor/capicola/lib/Detector.h:void SetThreshold"
       ],
-      "ntLimit": "Shared by input and output detectors. Upstream v1.0 enforces a 150 ms kept-event holdoff per detector; only accepted input events trigger a splice, with the additional Fade refractory floor."
+      "ntLimit": "Shared by input and output detectors. Upstream v1.3 enforces a 23 ms kept-event holdoff per detector and requires the envelope to rise from a dip; only accepted input events trigger a splice, with the additional Fade refractory floor."
     },
     {
       "id": "grainSize",
@@ -69,7 +69,18 @@
         "vendor/capicola/src/audio/audio_engine.cpp:AudioEngine::SetQuality",
         "vendor/capicola/lib/Analyzer.h:void SetThreshold"
       ],
-      "ntLimit": "The legacy NT epsilon range 0.1 to 0.001 and clockwise=finer direction are retained for presets; upstream v1.0 changes only its panel coarse endpoint to 0.03, not the Analyzer algorithm."
+      "ntLimit": "The legacy NT epsilon range 0.1 to 0.001 and clockwise=finer direction are retained for presets; upstream's panel coarse endpoint (0.08) and its blend to pristine PCM in the top half of the knob are not used. Pristine is a separate control."
+    },
+    {
+      "id": "pristine",
+      "label": "Pristine",
+      "range": "0 to 1 share of the captured PCM, 0=keyframes only",
+      "upstreamEvidence": [
+        "vendor/capicola/src/audio/audio_engine.cpp:AudioEngine::SetPcm",
+        "vendor/capicola/lib/KeyframeRecorder.h:void SetPcm",
+        "vendor/capicola/lib/PcmRing.h:bool Holds"
+      ],
+      "ntLimit": "Appended index 29, raw 0 to 10000 with percentage scaling 100 and default 0. Records 1,440,000 signed 16-bit samples per channel (30 s at 48 kHz) in instance DRAM, continuously and in both sources. The capture clips at normalized full scale (5 V in Live). Heads outside the valid history play keyframes; the NT overlay fades that change over 960 samples."
     },
     {
       "id": "feedback",
@@ -79,7 +90,7 @@
         "vendor/capicola/src/main.cpp:VirtualKnob feedback",
         "vendor/capicola/src/audio/audio_engine.cpp:AudioEngine::SetFeedback"
       ],
-      "ntLimit": "Shared stereo control; values above 1.0 are intentionally unstable, with upstream injection clamped to +/-1."
+      "ntLimit": "Shared stereo control; values above 1.0 are intentionally unstable, with upstream injection clamped to +/-1. Uses the v1.3 unity-peak band-pass so 100% stays the self-sustain point at default Drive and Character; upstream's 4/3 panel gain is not applied."
     },
     {
       "id": "envelopeSmoothing",
@@ -110,7 +121,7 @@
         "vendor/capicola/src/main.cpp:SecValue",
         "vendor/capicola/src/audio/audio_engine.cpp:AudioEngine::SetDrive"
       ],
-      "ntLimit": "Applied to sparse keyframes, shared by both channels."
+      "ntLimit": "Applied to sparse keyframes and level matched with Drive Character, shared by both channels."
     },
     {
       "id": "driveCharacter",
@@ -141,6 +152,36 @@
         "vendor/capicola/src/audio/audio_engine.cpp:AudioEngine::SetFeedbackCutoff"
       ],
       "ntLimit": "Shared stereo feedback-path control; frequency figures are valid only at the pinned 48 kHz baseline."
+    },
+    {
+      "id": "stereoMode",
+      "label": "Stereo Mode",
+      "range": "Linked, Locked, Mid/Side, Mono",
+      "upstreamEvidence": [
+        "vendor/capicola/src/audio/audio_engine.cpp:AudioEngine::SetStereoMode",
+        "vendor/capicola/lib/StereoAlign.h:void SetLock"
+      ],
+      "ntLimit": "Appended index 26, default Linked. Crossing between Linked/Locked and Mid/Side/Mono fades the wet signal out over 2 ms and restarts the recorders, so history is never decoded in the other format."
+    },
+    {
+      "id": "combSize",
+      "label": "Comb Size",
+      "range": "0 (off) to 1; one keyframe period to the grain length, logarithmic",
+      "upstreamEvidence": [
+        "vendor/capicola/src/audio/audio_engine.cpp:AudioEngine::SetCombSize",
+        "vendor/capicola/lib/AdaptiveComb.h:void SetSize"
+      ],
+      "ntLimit": "Appended index 27, raw 0 to 10000 with percentage scaling 100 and default 0. Acts only while Feedback is above 0; lengths above 8000 samples (about 170 ms at 48 kHz) fold down by octaves. The comb's modulation inputs are not exposed."
+    },
+    {
+      "id": "combSpread",
+      "label": "Comb Spread",
+      "range": "0 (eight taps together) to 1 (golden-ratio fractions of the length)",
+      "upstreamEvidence": [
+        "vendor/capicola/src/audio/audio_engine.cpp:AudioEngine::SetCombSpread",
+        "vendor/capicola/lib/AdaptiveComb.h:void SetSpread"
+      ],
+      "ntLimit": "Appended index 28, raw 0 to 10000 with percentage scaling 100 and default 0. No effect while Comb Size is 0."
     },
     {
       "id": "manualSlice",

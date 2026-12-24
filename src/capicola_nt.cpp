@@ -21,6 +21,8 @@ namespace {
 // This ring supports the audited maximum 4096-keyframe grain while retaining
 // additional source history. The two rings live in host-provided DRAM.
 constexpr int kRingFrames = 16384;
+// Pristine's captured audio per channel: 30 s at 48 kHz, also in DRAM.
+constexpr uint32_t kHistoryFrames = 1440000U;
 constexpr float kSamplePlaybackGain = 8.0f;
 constexpr float kDspFullScaleVolts = 5.0f;
 constexpr float kNtVoltsToDsp = 1.0f / kDspFullScaleVolts;
@@ -66,6 +68,10 @@ enum Parameter {
     // Released parameter indices above this line are preset-stable. Append
     // wrapper controls here even when a page presents them earlier.
     kParamInputGain,
+    kParamStereoMode,
+    kParamCombSize,
+    kParamCombSpread,
+    kParamPristine,
     kNumParameters,
 };
 
@@ -89,6 +95,10 @@ enum SampleTransitionPhase {
 };
 
 static const char* const kSourceNames[] = {"Live", "Sample"};
+static const char* const kStereoModeNames[] = {
+    "Linked", "Locked", "Mid/Side", "Mono",
+};
+static_assert(ARRAY_SIZE(kStereoModeNames) == capicola_nt::kNumStereoModes);
 
 static const _NT_parameter kParameterTemplate[] = {
     NT_PARAMETER_AUDIO_INPUT("Left input", 1, 1)
@@ -135,6 +145,17 @@ static const _NT_parameter kParameterTemplate[] = {
     NT_PARAMETER_CV_OUTPUT("Output Envelope output", 0, 0)
     {.name = "Input Gain", .min = -60, .max = 0, .def = 0,
      .unit = kNT_unitDb, .scaling = kNT_scalingNone, .enumStrings = nullptr},
+    // A preset saved before these existed gets these defaults, so each must
+    // leave the sound unchanged.
+    {.name = "Stereo Mode", .min = capicola_nt::kStereoLinked,
+     .max = capicola_nt::kStereoMono, .def = capicola_nt::kStereoLinked,
+     .unit = kNT_unitEnum, .scaling = 0, .enumStrings = kStereoModeNames},
+    {.name = "Comb Size", .min = 0, .max = 10000, .def = 0,
+     .unit = kNT_unitPercent, .scaling = kNT_scaling100, .enumStrings = nullptr},
+    {.name = "Comb Spread", .min = 0, .max = 10000, .def = 0,
+     .unit = kNT_unitPercent, .scaling = kNT_scaling100, .enumStrings = nullptr},
+    {.name = "Pristine", .min = 0, .max = 10000, .def = 0,
+     .unit = kNT_unitPercent, .scaling = kNT_scaling100, .enumStrings = nullptr},
 };
 
 static const uint8_t kPerformanceParameters[] = {
@@ -144,13 +165,17 @@ static const uint8_t kPerformanceParameters[] = {
     kParamThreshold,
     kParamGrainSize,
     kParamQuality,
+    kParamPristine,
     kParamFeedback,
     kParamEnvelopeSmoothing,
     kParamFade,
     kParamDrive,
     kParamDriveCharacter,
     kParamMix,
+    kParamStereoMode,
     kParamFeedbackTone,
+    kParamCombSize,
+    kParamCombSpread,
 };
 
 static const uint8_t kSourceParameters[] = {
@@ -252,6 +277,8 @@ void calculateRequirements(_NT_algorithmRequirements& requirements,
     requirements.sram = sizeof(Algorithm) + alignof(Algorithm) - 1U;
     requirements.dram = alignof(SourceProcessor) - 1U +
                         sizeof(SourceProcessor) +
+                        alignof(int16_t) - 1U +
+                        2U * kHistoryFrames * sizeof(int16_t) +
                         3U * (alignof(float) - 1U) +
                         2U * NT_globals.streamBufferSizeBytes +
                         2U * NT_globals.maxFramesPerStep * sizeof(_NT_frame) +
@@ -300,8 +327,12 @@ _NT_algorithm* construct(const _NT_algorithmMemoryPtrs& memory,
 
     uint8_t* cursor = alignPointer(memory.dram, alignof(SourceProcessor));
     algorithm->processor = new (cursor) SourceProcessor();
-    resetProcessor(algorithm);
     cursor += sizeof(SourceProcessor);
+    cursor = alignPointer(cursor, alignof(int16_t));
+    algorithm->processor->setHistoryStorage(
+        reinterpret_cast<int16_t*>(cursor), kHistoryFrames);
+    cursor += 2U * kHistoryFrames * sizeof(int16_t);
+    resetProcessor(algorithm);
     cursor = alignPointer(cursor, alignof(float));
     algorithm->streamBuffer = cursor;
     cursor += NT_globals.streamBufferSizeBytes;
@@ -456,6 +487,10 @@ void applyProcessingControls(Algorithm* algorithm) {
                 algorithm->processor->setQuality(
                     0.1f - static_cast<float>(algorithm->v[parameter]) * 0.00099f);
                 break;
+            case kParamPristine:
+                algorithm->processor->setPristine(
+                    secondaryNorm(algorithm->v[parameter]));
+                break;
             case kParamFeedback:
                 algorithm->processor->setFeedback(
                     static_cast<float>(algorithm->v[parameter]) * 0.01f);
@@ -486,6 +521,17 @@ void applyProcessingControls(Algorithm* algorithm) {
                 algorithm->processor->setFeedbackTone(
                     exponentialSweep(2.0e-3f, 0.9f,
                                      algorithm->v[parameter]));
+                break;
+            case kParamStereoMode:
+                algorithm->processor->setStereoMode(algorithm->v[parameter]);
+                break;
+            case kParamCombSize:
+                algorithm->processor->setCombSize(
+                    secondaryNorm(algorithm->v[parameter]));
+                break;
+            case kParamCombSpread:
+                algorithm->processor->setCombSpread(
+                    secondaryNorm(algorithm->v[parameter]));
                 break;
             default:
                 break;
@@ -921,6 +967,10 @@ void parameterChanged(_NT_algorithm* base, int parameter) {
         case kParamDriveCharacter:
         case kParamMix:
         case kParamFeedbackTone:
+        case kParamStereoMode:
+        case kParamCombSize:
+        case kParamCombSpread:
+        case kParamPristine:
             algorithm->processingControlsApplied = false;
             break;
         default:

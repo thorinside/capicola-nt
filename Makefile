@@ -10,7 +10,7 @@ CAPICOLA_PATCHES := $(wildcard patches/capicola/*.patch)
 CAPICOLA_HEADERS := $(wildcard $(CAPICOLA_SOURCE_DIR)/*.h)
 COMMON_INCLUDES := -Iinclude -I$(CAPICOLA_OVERLAY)
 
-.PHONY: all clean verify verify-audit verify-license test-upstream test-live plugin inspect-plugin source-package release-assets
+.PHONY: all clean verify verify-audit verify-license test-upstream test-live test-live-path test-plugin-host plugin inspect-plugin source-package release-assets
 
 all: plugin
 
@@ -25,21 +25,27 @@ verify-license:
 test-upstream: $(CAPICOLA_OVERLAY_STAMP)
 	mkdir -p "$(AUDIT_TEST_DIR)"
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror \
-		-Ivendor/capicola/lib \
+		-Ivendor/capicola/lib -Ivendor/capicola/src \
 		vendor/capicola/tests/host/capicola_tests.cpp \
 		-o "$(AUDIT_TEST_DIR)/capicola_tests"
 	"$(AUDIT_TEST_DIR)/capicola_tests"
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror \
-		$(COMMON_INCLUDES) vendor/capicola/tests/host/capicola_tests.cpp \
+		$(COMMON_INCLUDES) -Ivendor/capicola/src \
+		vendor/capicola/tests/host/capicola_tests.cpp \
 		-o "$(AUDIT_TEST_DIR)/capicola_overlay_tests"
 	"$(AUDIT_TEST_DIR)/capicola_overlay_tests"
 
-test-live: $(CAPICOLA_OVERLAY_STAMP)
+test-live: test-live-path test-plugin-host
+
+test-live-path: $(CAPICOLA_OVERLAY_STAMP)
 	mkdir -p "$(AUDIT_TEST_DIR)"
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror \
 		$(COMMON_INCLUDES) tests/live_path_tests.cpp \
 		-o "$(AUDIT_TEST_DIR)/live_path_tests"
 	"$(AUDIT_TEST_DIR)/live_path_tests"
+
+test-plugin-host: $(CAPICOLA_OVERLAY_STAMP)
+	mkdir -p "$(AUDIT_TEST_DIR)"
 	$(CXX) -std=gnu++17 -O2 -Wall -Wextra -Werror \
 		-Ivendor/distingNT_API/include $(COMMON_INCLUDES) \
 		src/capicola_nt.cpp tests/plugin_host_tests.cpp \

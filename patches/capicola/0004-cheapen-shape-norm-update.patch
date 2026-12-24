@@ -1,0 +1,20 @@
+--- a/KeyframeRecorder.h
++++ b/KeyframeRecorder.h
+@@ -151,13 +151,15 @@
+     static constexpr float kShapeNormMax = 4.0f;
+     void UpdateShapeNorm() {
+         double in = 0.0, out = 0.0;
+-        for (int i = 0; i < 64; i++) {
++        // One quarter wave: every shaper is odd, so the other three repeat its
++        // energy. NT parameter mapping can move Drive on every audio block.
++        for (int i = 0; i < 16; i++) {
+             const float x = kShapeRef * std::sin(6.2831853f * ((float)i + 0.5f) / 64.0f);
+             const float y = Shape(x);
+             in += (double)x * x;
+             out += (double)y * y;
+         }
+-        float k = (out > 1e-12) ? (float)std::sqrt(in / out) : kShapeNormMax;
++        float k = (out > 1e-12) ? std::sqrt((float)(in / out)) : kShapeNormMax;
+         shapeNorm = k < kShapeNormMin ? kShapeNormMin : k > kShapeNormMax ? kShapeNormMax : k;
+     }
+ 

@@ -4,8 +4,7 @@ Capicola uses disting NT's ordinary parameter mapping for non-audio modulation. 
 
 ## Mappable controls
 
-All twelve continuous upstream processing controls plus the wrapper gain trim
-are ordinary NT parameters on the **Performance** page:
+The upstream processing controls plus the wrapper gain trim are ordinary NT parameters on the **Performance** page:
 
 - Input Gain
 - Pitch
@@ -13,13 +12,17 @@ are ordinary NT parameters on the **Performance** page:
 - Threshold
 - Grain Size
 - Quality
+- Pristine
 - Feedback
 - Envelope Smoothing
 - Fade
 - Drive
 - Drive Character
 - Mix
+- Stereo Mode
 - Feedback Tone
+- Comb Size
+- Comb Spread
 
 Choose one of these parameters in the disting NT host's parameter mapping interface and assign the desired CV source there. The host owns the mapping, including its base value and effective mapped value. The wrapper consumes that effective value on every audio callback, so mapped changes reach the same stereo-linked Capicola control path used by the performance UI in both Live and Sample modes.
 

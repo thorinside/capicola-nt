@@ -5,8 +5,8 @@ should start with the [installation and user guide](../README.md).
 
 ## Released implementation
 
-This source targets v0.6.1. See the [release notes](RELEASE_NOTES.md) for its
-reused bipolar controls, preset conversion and the upstream v1.0 DSP update.
+This source targets v0.7.0. See the [release notes](RELEASE_NOTES.md) for the
+upstream v1.3.0 DSP update and its audible changes.
 
 | Item | Value |
 | --- | --- |
@@ -60,12 +60,54 @@ At 0 dB and 0% Mix, the round trip is voltage-transparent. No limiter is added,
 and Add mode may raise the final shared-bus level beyond this plug-in's own
 contribution.
 
-The wrapper preserves the upstream stereo guard: if exactly one recorder
-auto-fires in a block and the two source-grid lags differ by more than 48,000
-frames (one second at 48 kHz), it queues a Slice for the other channel. Below
-that threshold the channels retain independent transient timing. A manual Slice
+Stereo coordination is upstream's `StereoAlign`, run after both recorders each
+block. In the default Linked mode, when one channel fires, the other follows onto
+the same grid and head at once if they are over 48,000 frames apart, or within a
+12,000-frame window if its own envelope reaches half its keep level. Drift over
+2,400 frames that lasts 96,000 frames also ends in a follow. A manual Slice
 is ignored until the recorder enters `LIVE_EFFECT`, preserving the queued
 startup request while a sample is still waiting for its first frames.
+
+Stereo Mode follows upstream's four modes. Linked and Locked differ only in
+`StereoAlign`'s lock; Mid/Side and Mono feed the recorders mid and side, locked,
+and differ only in the side's 2 ms gain ramp at the decode. Crossing between
+those pairs fades the wet signal out over 96 frames and re-requests
+`LIVE_EFFECT`, the same constant-time restart a source change uses. Upstream only
+slices there, which leaves left/right history to be decoded as mid/side; with
+Freeze and no further hit that would last indefinitely. The fade counts frames,
+not blocks, because Sample playback can split a block into very short segments.
+
+The comb is upstream's `AdaptiveComb`, one per channel after the feedback
+band-pass, without its modulation inputs. Its two 8,192-sample lines add 66,320
+bytes to the engine. It passes audio bit for bit at Comb Size 0, but keeps
+writing its line while Feedback is up so that it comes on with history. When
+Feedback reaches zero, the comb history and band-pass state are dropped so a
+later rise cannot replay them.
+
+**Pristine** (slot 29) sets the share of upstream's `PcmRing` in every head read,
+through its own 960-sample ramp. Each channel's ring holds 1,440,000 signed
+16-bit samples, 30 s at 48 kHz, in instance DRAM that is reserved and cleared at
+construction. Both rings record on every processed frame, even at 0%, in step
+with the keyframe timeline, and are emptied with it in constant time. History
+therefore survives stream loops, file handoffs and underruns, and ends on a
+source switch, a stop or a change between left/right and mid/side recording. In
+the mid/side modes the rings hold the mid and side signals. The capture clips at
+normalized full scale, 5 V in Live, as upstream's does; feedback is recorded with
+the input.
+
+A head outside the valid history plays keyframes. Upstream switches between the
+two from one sample to the next, which stepped by up to 1.5 of full scale in host
+tests. Here a head starts a 960-sample fade 3,200 samples before the writer can
+overtake it, enough for a head at -2× and one block. The margin applies before
+the ring first wraps too, because held and slow heads are overtaken as soon as it
+does; a reversing head also keeps it from the start of the timeline. A head
+seated by a splice, a direction change or a rise of Pristine from 0% is silent
+at first, so it takes its side of the edge afresh rather than inheriting an
+older fade.
+
+A preset without slots 26–29 leaves them at their constructed defaults (Linked,
+0%, 0%, 0%), which reproduce the engine without these controls exactly. They need no
+new format version, and older plug-in versions can still read the format tag.
 
 All persistent DSP, stream, and block storage comes from the memory supplied at
 construction; the audio path performs no heap allocation. Two opaque stream
@@ -75,8 +117,10 @@ remains audible while the other waits for and buffers its first host block. Type
 objects and scratch buffers are explicitly aligned within those byte
 allocations. Engine reset is constant-time with respect to the large sparse
 rings: it resets their live range and sentinel rather than clearing roughly half
-a megabyte of DRAM. The three persistent shaper tables are initialized directly
-in that storage; the ARM build rejects any function whose static stack
+a megabyte of DRAM. Since upstream v1.3 the recorders only reference their
+keyframe storage, so the adapter owns one persistent 16,384-frame ring per
+channel beside them. The captured-audio rings follow the engine in the same
+allocation. The engine takes 559,056 bytes and the captured audio 5,760,000. The ARM build rejects any function whose static stack
 requirement exceeds 1 KiB. The audio callback performs no SD catalogue queries
 or parameter-definition updates. Its only file operation is the bounded host
 stream render, plus one possible reopen for looping or stalled-stream recovery. A stream underrun,
@@ -99,11 +143,13 @@ normalized sweep. The bank-press callback itself does not write pot values.
 Targets follow current host or pending UI values while pickup is pending;
 normal host takeover still handles initial screen entry. All twelve upstream
 continuous processing controls and the wrapper's Input Gain
-remain ordinary host parameters on the Performance page. Input Gain is appended
-to the underlying parameter array so every released parameter index remains
-preset-stable.
+remain ordinary host parameters on the Performance page, as do Pristine, Stereo Mode,
+Comb Size and Comb Spread. Input Gain (25), Stereo Mode (26), Comb Size (27), Comb
+Spread (28) and Pristine (29) are appended to the underlying parameter array so every released
+parameter index remains preset-stable. The page array shows them beside related
+controls instead.
 
-Upstream v1.0 supports signed pitch-head and stretch-grid rates. **Pitch** and
+Upstream supports signed pitch-head and stretch-grid rates. **Pitch** and
 **Stretch** reuse indices 9 and 10, with raw ranges -10000…10000 and scaling
 by 100. Native Pitch defaults to 5000 (+50%, unity); Stretch still defaults to
 0 (Freeze). Pitch uses the SDK's `kNT_unitHasStrings` presentation so the host
@@ -118,7 +164,7 @@ The host callback formats its supplied value before SD/catalogue checks and
 returns the bounded null-terminated string's actual length. Rate changes
 do not reset the warm processor. The file stream still advances forward.
 Quality retains epsilon 0.1–0.001 even though upstream's new panel uses
-0.03–0.001. The other 24 definitions and every pre-v0.6.0 parameter/page index
+0.08–0.001 and blends to PCM in its top half. The other 24 definitions and every pre-v0.6.0 parameter/page index
 remain unchanged. The v0.6.0 appended slots 26 and 27 are removed.
 
 The plug-in starts in original format 1. Missing custom data or a missing marker
@@ -164,9 +210,9 @@ callback permissions are separate evidence. Original-preset detection requires
 no absent-data callback. No actual firmware preset load or listening test was
 performed.
 
-The transient adapter follows upstream v1.0's event semantics. An accepted
+The transient adapter follows upstream's event semantics. An accepted
 natural slice or valid manual Slice fires one block-quantized input pulse;
-startup seeding, pitch flips and the stereo guard do not count. The output
+startup seeding, pitch flips and stereo realignment do not count. The output
 detector fires sample-timed follower pulses. Both are non-retriggerable 480-frame
 (10 ms) pulses and continue across blocks and warm replacement segments. Two
 additional host-sized DRAM arrays hold CV frames. Missing source frames write
@@ -192,8 +238,27 @@ wrapper history:
 
 | Component | Repository | Commit |
 | --- | --- | --- |
-| Capicola | `heavylight-industries/capicola` | `120b0b843c18bda373d96eb79d49805545f61556` |
+| Capicola | `heavylight-industries/capicola` | `551a511c2e9a32a93a7d77d6d05b1e816f3e7f61` |
 | distingNT_API | `expertsleepersltd/distingNT_API` | `cd12d876dbe060859828053efab1cbc98c9df251` |
+
+The build applies seven small patches from `patches/capicola` to a copy of the
+upstream headers:
+
+- `0001` replaces 64-bit integer/floating-point conversions whose ARM runtime
+  helpers the NT does not export;
+- `0002` makes the keyframe ring reset constant-time;
+- `0003` bounds incremental ring seeks, falling back to a binary search;
+- `0004` computes the Drive level match from one quarter wave in single
+  precision, giving the same result for a quarter of the work under mapped CV;
+- `0005` makes the feedback comb's reset constant-time by treating unwritten
+  history as silence, and expresses its logarithmic glide through `powf`, since
+  the NT is not known to export `logf` or `expf`;
+- `0006` reconnects both readers to the captured audio on every recorder reset.
+  Upstream does so only while the share is moving, so a reset at a steady
+  nonzero share dereferences a null ring;
+- `0007` fades a head to the keyframes before it leaves the captured audio.
+
+The earlier in-place shaper-table patch is gone because v1.3.0 does this itself.
 
 [`SUBMODULES.lock`](../SUBMODULES.lock) is the concise provenance record. The
 [capability audit](CAPABILITY_AUDIT.md) traces every exposed processing control
@@ -216,7 +281,7 @@ verifies that it is an ELF32 little-endian ARM relocatable object exporting
 The upstream suite runs against both the untouched vendor headers and the NT
 overlay, including reverse grid movement, backward-head fade completion,
 back-edge re-anchoring, direction-change bounds, detector holdoff and small-ring
-fuzz. Factory tests check the 26 metadata/page positions, one-time conversion of
+fuzz. Factory tests check all 30 definitions and page positions, one-time conversion of
 old values with a skipped or empty custom-state callback, both custom-state/
 parameter restore orders, fresh center defaults, new mapped-rate behavior in
 both sources, BASE versus mapped values, common parameter offsets, exactly-once

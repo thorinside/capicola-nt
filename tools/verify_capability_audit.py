@@ -87,8 +87,8 @@ def main() -> int:
 
     ids: set[str] = set()
     capabilities = ledger["processingCapabilities"]
-    if len(capabilities) != 13:
-        fail("the audited processing surface must contain exactly 13 capabilities")
+    if len(capabilities) != 17:
+        fail("the audited processing surface must contain exactly 17 capabilities")
     for capability in capabilities:
         capability_id = capability["id"]
         if capability_id in ids:

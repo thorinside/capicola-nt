@@ -4,7 +4,7 @@
 
 This project is a wrapper around [Capicola](https://github.com/heavylight-industries/capicola), authored and published by **Heavylight Industries**.
 
-- Pinned revision: `120b0b843c18bda373d96eb79d49805545f61556`
+- Pinned revision: `551a511c2e9a32a93a7d77d6d05b1e816f3e7f61`
 - Repository path: `vendor/capicola`
 - License: GNU Affero General Public License, version 3 (`AGPL-3.0-only`)
 - License text: [`LICENSE`](LICENSE), preserved byte-for-byte from the pinned upstream [`vendor/capicola/LICENSE`](vendor/capicola/LICENSE)

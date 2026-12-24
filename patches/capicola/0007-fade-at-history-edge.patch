@@ -1,0 +1,110 @@
+--- a/Granule.h
++++ b/Granule.h
+@@ -16,6 +16,7 @@
+     float  tau;      // phase within [p2,p1]; 0 at p1, 1 at p2
+     float  speed;    // advance per sample (stretch for `ideal`, pitch for the rest)
+     float  result;   // last sampled value (unused for `ideal`)
++    float  held;     // the PCM's fade at the edge of its history; < 0 = not read yet
+ };
+ 
+ template <int bufsz = 1024>
+@@ -62,6 +63,7 @@
+     // keyframes whatever the share.
+     const PcmRing* pcm_;
+     float pcmW;
++    static constexpr float kHeldStep = 1.0f / 960.0f;   // (as KeyframeRecorder's kPcmStep)
+ 
+ public:
+     // Profiling counts (monotonic since Init): leash splices, front-guard
+@@ -94,7 +96,7 @@
+ 
+     // Package a cursor from a window that already brackets `pos`.
+     static Playhead Head(const Window& w, double pos, float rate) {
+-        return { w, pos, 0.0f, rate, 0.0f };
++        return { w, pos, 0.0f, rate, 0.0f, -1.0f };
+     }
+ 
+     // Sample a cursor at its current index (does not advance it).
+@@ -116,10 +118,19 @@
+     // 2026-11-02: no distortion there). A head past what the ring holds reads the keyframes.
+     template <typename ShapeFn>
+     float SamplePcm(Playhead& ph, ShapeFn fn) {
+-        if (!pcm_->Holds(ph.index)) return Sample(ph, fn);
+-        if (pcmW >= 1.0f) return ph.result = pcm_->Read(ph.index);
++        if (!pcm_->Holds(ph.index)) { ph.held = 0.0f; return Sample(ph, fn); }
++        // A head about to leave the ring fades to the keyframes first: the two
++        // differ in shape and level, so switching between samples clicks. A new
++        // head takes its side at once, as it enters at zero gain.
++        const float want = pcm_->Lasts(ph.index, ph.speed) ? 1.0f : 0.0f;
++        if (ph.held < 0.0f) ph.held = want;
++        else if (ph.held < want) { ph.held += kHeldStep; if (ph.held > 1.0f) ph.held = 1.0f; }
++        else if (ph.held > want) { ph.held -= kHeldStep; if (ph.held < 0.0f) ph.held = 0.0f; }
++        const float share = pcmW * ph.held;
++        if (share <= 0.0f) return Sample(ph, fn);
++        if (share >= 1.0f) return ph.result = pcm_->Read(ph.index);
+         Sample(ph, fn);
+-        ph.result += pcmW * (pcm_->Read(ph.index) - ph.result);
++        ph.result += share * (pcm_->Read(ph.index) - ph.result);
+         return ph.result;
+     }
+ 
+@@ -152,7 +163,13 @@
+         Spawn(startPos);
+     }
+ 
+-    void SetPcm(const PcmRing* ring, float share) { pcm_ = ring; pcmW = ring ? share : 0.0f; }
++    void SetPcm(const PcmRing* ring, float share) {
++        if (pcmW <= 0.0f) FreshHeld();   // (not read while the share was 0: what `held` says is old)
++        pcm_ = ring;
++        pcmW = ring ? share : 0.0f;
++    }
++    // Every head takes its side of the history's edge anew at its next read: only while nothing of the PCM is heard.
++    void FreshHeld() { actual.held = temp.held = prev.held = -1.0f; }
+     void SetPitch(float s) { pitch = s; actual.speed = s; temp.speed = s; prev.speed = s; }
+     void SetStretch(float t) { stretch = t; ideal.speed = t; }
+     void SetLeash(int k)   { leash = k; }
+@@ -377,6 +394,7 @@
+             temp.index = ideal.index;    // drop the splice cursor on the grid
+             temp.speed = pitch;
+             temp.w     = ideal.w;
++            temp.held  = -1.0f;          // (a new head, as from Head)
+ 
+             // Budget = raw-sample span of `leash` keyframes, measured in the
+             // direction the splice crosses. A lagging head (pitch down) fades
+--- a/KeyframeRecorder.h
++++ b/KeyframeRecorder.h
+@@ -233,6 +233,7 @@
+         idle.nSplice = ns;   // (each grain keeps its own profiling counts: the
+         idle.nFront  = nf;   //  copy took the live one's, and the sum ran back)
+         idle.nBack   = nb;
++        idle.FreshHeld();    // (silent until its ramp starts, and may now be heading for the edge)
+         liveG ^= 1;
+         xGain    = 0.0f;
+         xStep    = 1.0f / ((curFade < 1.0f) ? 1.0f : curFade);
+--- a/PcmRing.h
++++ b/PcmRing.h
+@@ -48,6 +48,14 @@
+     // Can t be read: its four samples (floor(t) - 1 .. + 2) all written and none overwritten.
+     bool Holds(double t) const { return t >= lo && t <= written - 3.0; }
+ 
++    // Will a head at t, moving at `speed`, still be Held one keyframe fade from now? The writer's edge comes forward
++    // a sample at a time, and overtakes even a held head: count it from before the first lap, where it is still
++    // negative, so the fade is over when the lap completes. A reversing head can also run into the timeline's start.
++    bool Lasts(double t, float speed) const {
++        const double edge = speed < 0.0f ? lo : written - (double)n + 2.0;
++        return t >= edge + kLeaveMargin && Holds(t);
++    }
++
+     // The PCM at time t (raw samples), Catmull-Rom through the four around it. Holds(t) first.
+     float Read(double t) const {
+         double rel = t - lapT0;              // the place in the ring, this lap ..
+@@ -65,6 +73,9 @@
+     }
+ 
+   private:
++    // A 960-sample fade with the head at -2x and the edge at +1x, plus a block.
++    static constexpr double kLeaveMargin = 3200.0;
++
+     int16_t* buf;
+     uint32_t n;
+     uint32_t pos;

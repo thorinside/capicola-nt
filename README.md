@@ -9,7 +9,7 @@ This is an independently maintained disting NT wrapper around
 [Capicola by Heavylight Industries](https://github.com/heavylight-industries/capicola),
 not an official Heavylight Industries release.
 
-- **Release in this source:** v0.6.1
+- **Release in this source:** v0.7.0
 - **Supported baseline:** disting NT firmware 1.16.0, plug-in API v13
 - **Plug-in GUID:** `ThCa`
 
@@ -178,13 +178,17 @@ continuous controls are on the NT **Performance** parameter page.
 | Threshold | 0–100% | 22% | Sets the automatic transient threshold; 100% disables automatic triggers |
 | Grain Size | 32–4096 | 128 | Sets the analysis grain length in keyframes |
 | Quality | 0–100% | 100% | Moves from coarse to fine analysis |
+| Pristine | 0–100% | 0% | Blends from the analysed sound to the recorded audio itself |
 | Feedback | 0–150% | 0% | Feeds processed audio back into the engine |
 | Envelope Smoothing | 0–100% | 42.59% | Moves from slower/smoother to faster envelope tracking |
 | Fade | 0–100% | 21.53% | Maps from a short 10 ms fade to a long 250 ms fade |
 | Drive | 0–100% | 14.29% | Maps to 0.5–4.0 keyframe drive |
 | Drive Character | 0–100% | 100% | 0% Quake, 50% Clean, 100% Sinc |
 | Mix | 0–100% | 100% | Dry to wet |
+| Stereo Mode | Linked, Locked, Mid/Side, Mono | Linked | Sets how left and right are sliced and processed |
 | Feedback Tone | 0–100% | 37.69% | Moves the feedback band-pass centre from low to high |
+| Comb Size | 0–100% | 0% / off | Adds a tuned echo inside the feedback loop and sets its length |
+| Comb Spread | 0–100% | 0% | Spreads that echo into a cloud of repeats |
 | Slice | Right encoder press | — | Forces a manual splice |
 
 Pitch and Stretch use their original positions on the **Performance** page
@@ -202,12 +206,72 @@ Unversioned presets use a one-time linear range conversion: old Pitch
 -12…+12 semitones becomes -100…+100%, and old Stretch 0…100% becomes -100…+100%.
 For example, old Pitch 0 becomes 0% / Hold; old Stretch 0, 50 and 100 become
 -100%, 0% / Freeze and +100%. Converted presets use the new sound and CV
-response and save an internal format version. All 26 original parameter and
-page positions remain. The two controls appended in v0.6.0 are removed;
+response and save an internal format version. All 26 original parameters keep
+their saved positions. The two controls appended in v0.6.0 are removed;
 v0.6.0 preset compatibility is outside this update's scope.
 
+At the default Drive and Drive Character, Feedback starts to sustain itself at
+about 100%, or slightly above it with Pristine up. Other Drive, Character, Feedback Tone and comb settings move that point.
 Feedback above 100% can grow rapidly and become loud. Reduce Feedback and your
 monitoring level before experimenting in that range.
+
+### Pristine
+
+Capicola normally rebuilds the sound from the points its analysis keeps, shaped
+by **Drive** and **Drive Character**. **Pristine** blends towards a 16-bit
+recording of the input instead: at 100% you hear only that recording, still
+moved by Pitch, Stretch, Grain Size and Slice. Quality still sets how closely
+the sound is analysed, which also decides where grains splice. Drive and Drive
+Character have no effect on the recorded part.
+
+- Capicola always keeps the last 30 seconds of its input (at 48 kHz), even at
+  0%, so you can raise Pristine during a Freeze. This is not a limit on sample
+  length.
+- Audio older than that fades to the normal analysed sound over 20 ms.
+- Looping or changing samples keeps the recording. Switching between Live and
+  Sample clears it, and so does switching Stereo Mode between Linked or Locked
+  and Mid/Side or Mono.
+- The recording clips above full scale, which is 5 V in Live mode. Lower
+  **Input Gain** if a hot signal sounds clipped at high Pristine settings.
+- Changes glide over up to 20 ms, so Pristine can be modulated.
+
+Each instance uses about 6.3 MB of the NT's DRAM, most of it for this recording.
+
+### Stereo Mode
+
+- **Linked:** each side slices on its own hits, and both slice together on a
+  shared hit.
+- **Locked:** a hit on either side slices both.
+- **Mid/Side:** the centre and the stereo difference are processed separately,
+  then turned back into left and right. Slices are locked.
+- **Mono:** left and right are summed, and both outputs carry the same wet
+  signal. The dry signal set by Mix stays stereo.
+
+Switching between Linked or Locked and Mid/Side or Mono restarts the wet signal:
+it fades out in 2 ms, stays silent for one **Fade** length and then fades back
+in. The audio held until then is dropped, including a frozen sound. Other
+changes keep it.
+
+### Comb Size and Comb Spread
+
+The comb only works while Feedback is above 0%. At 0% **Comb Size** the feedback
+sounds as it does without a comb. Just above 0% the echo is about one cycle of
+the incoming sound long, which rings at its pitch. Turning it up lengthens the
+echo towards the grain length set by **Grain Size**. The length follows the
+material, and lengths over about 170 ms are halved until they fit.
+
+**Comb Spread** has no effect while Comb Size is 0%. At 0% all eight echoes land
+together as one clean repeat. Turning it up moves them to uneven times.
+
+Presets saved before Pristine, Stereo Mode and the comb existed load with
+Pristine at 0%, Linked stereo and the comb off. The exception is a preset saved with v0.6.0, whose removed controls
+used the same slots: check Stereo Mode and Comb Size after loading one.
+
+### Level and startup
+
+Drive and Drive Character are level matched: they change the distortion much more
+than the loudness. After a source change the wet signal is silent for one
+**Fade** length, then fades in over another.
 
 At 0 dB Input Gain and 0% Mix, Capicola is level-transparent: the output is the
 same voltage as the selected input. Lower Input Gain when the wet engine sounds
@@ -229,9 +293,10 @@ shows **FREEZE**. Below center the captured history runs in reverse. Grain Size
 changes the distance between adaptive splices. Press the right encoder only
 when you intentionally want a manual Slice to catch up.
 
-Stereo channels follow their own transients. When just one channel catches up
-and their source positions differ by more than one second, Capicola also
-catches up the other channel, preserving the upstream stereo coordination.
+In the default **Linked** Stereo Mode, channels follow their own transients. When
+a hit slices one channel and the other is close to a hit of its own within
+250 ms, both realign to it. They also realign when one slices while they are more
+than one second apart, or when they stay more than 50 ms apart for two seconds.
 
 ## CV modulation and analysis outputs
 
@@ -255,7 +320,7 @@ outputs replace their selected bus, so do not assign two analysis signals—or a
 analysis signal and an audio output—to the same bus.
 
 Transient pulses do not extend when another event arrives while they are high.
-Upstream v1.0 keeps natural detector events at least 150 ms apart; Fade can
+Upstream v1.3 keeps natural detector events at least 23 ms apart; Fade can
 further limit automatic slices. Startup, direction changes and stereo catch-up
 do not create extra Input Transient pulses.
 

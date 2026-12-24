@@ -12,7 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 EXPECTED = {
     "vendor/capicola": (
         "https://github.com/heavylight-industries/capicola.git",
-        "120b0b843c18bda373d96eb79d49805545f61556",
+        "551a511c2e9a32a93a7d77d6d05b1e816f3e7f61",
     ),
     "vendor/distingNT_API": (
         "https://github.com/expertsleepersltd/distingNT_API.git",
