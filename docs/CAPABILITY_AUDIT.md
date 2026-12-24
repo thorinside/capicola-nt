@@ -39,6 +39,9 @@ The included user-facing processing capabilities are:
 - **Drive Character:** quake through clean to sinc.
 - **Mix:** dry to wet, retaining the upstream wet-path delay behavior.
 - **Feedback Tone:** normalized bandpass center 0.002–0.9 (about 48 Hz–21.6 kHz at 48 kHz).
+- **Stereo Mode:** Linked, Locked, Mid/Side or Mono; default Linked. Crossing between the left/right and mid/side pairs restarts the recorders instead of only slicing them.
+- **Comb Size:** 0–1, 0 = off; from one keyframe period to the grain length, up to about 170 ms. Acts only while Feedback is up.
+- **Comb Spread:** 0–1, eight taps together to golden-ratio fractions of the comb length.
 - **Slice:** momentary manual splice action, ignored until the engine has started processing.
 
 Every control is stereo-linked, and ordinary modulation uses NT parameter mapping. The JSON ledger records a source symbol and an NT-specific constraint for every item.
@@ -48,7 +51,7 @@ prevents repeat conversion; no old response curve is retained. The other 24
 parameter definitions and all pre-v0.6.0 indices/pages stay unchanged. The two
 v0.6.0 appended parameters are removed under the owner's compatibility waiver.
 
-Stereo coordination is upstream's `StereoAlign` in its default linked mode: the
+Stereo coordination is upstream's `StereoAlign`. In the default Linked mode the
 quiet channel follows a hit it nearly detected within 250 ms, follows at once
 past one second of drift, and never stays more than 50 ms apart for over two
 seconds. The two detectors otherwise remain independent. Switching the
@@ -95,7 +98,7 @@ EOF or loop boundaries.
 
 ## Deliberate exclusions
 
-The first release does not expose Capicola's Alchemy-panel modulation matrix, a dedicated trigger CV, `KeyframeRecorder` record/play transport states, CPU telemetry, the engine's uncapped TKEO resonance setter, or the v1.3 firmware additions: pristine PCM playback, selectable stereo modes, the feedback comb, and the Contour and Pulse sources. These are implementation details or excluded controls, not an invitation to create adjacent features.
+The first release does not expose Capicola's Alchemy-panel modulation matrix, a dedicated trigger CV, `KeyframeRecorder` record/play transport states, CPU telemetry, the engine's uncapped TKEO resonance setter, or the v1.3 firmware additions: pristine PCM playback, the comb's modulation page, and the Contour and Pulse sources. These are implementation details or excluded controls, not an invitation to create adjacent features.
 
 ## Reproduction
 
@@ -105,4 +108,4 @@ make verify-audit
 make test-upstream
 ```
 
-`verify-audit` checks the approved-Spec digest, submodule gitlinks/working commits, SDK API version, unique capability IDs, source locators, limits, analysis signal count, and the explicit sampler exclusions. `test-upstream` compiles the pinned host DSP tests with strict warnings against both the original headers and all four NT overlays, then runs them outside the repository build tree.
+`verify-audit` checks the approved-Spec digest, submodule gitlinks/working commits, SDK API version, unique capability IDs, source locators, limits, analysis signal count, and the explicit sampler exclusions. `test-upstream` compiles the pinned host DSP tests with strict warnings against both the original headers and all five NT overlays, then runs them outside the repository build tree.

@@ -1,0 +1,92 @@
+--- a/AdaptiveComb.h
++++ b/AdaptiveComb.h
+@@ -40,17 +40,20 @@
+     char pad[256 - sizeof(int)];
+ 
+     void Init() {
+-        line.Init();
++        Forget();
+         sizeT = size = 0.0f;
+         spreadT = spreadK = 0.0f;
+         modDist = modTime = modSpread = spreadMod = 0.0f;
+         amt = 0.0f;
+         norm = 1.0f / kTaps;
+-        logPeriodT = logGrainT = logBase = std::log(kBaseInit);
+-        base = kBaseInit;
++        periodT = grainT = glided = base = kBaseInit;
+         for (int j = 0; j < kTaps; j++) { tapD[j] = kBaseInit; tapStep[j] = 0.0f; }
+     }
+ 
++    // Drop the line's history in constant time: a tap past `filled` reads as
++    // silence, so an audio-thread reset need not clear 32 KB of DRAM.
++    void Forget() { line.Restart(); filled = 0; }
++
+     void SetSize(float s)   { sizeT = Clamp01(s); }
+     void SetSpread(float s) { spreadT = Clamp01(s); }
+     void SetMod(float dist, float time, float spread) {
+@@ -59,8 +62,8 @@
+     // Once a block, from the recorder: the latest keyframe spacing and the grain's length, samples (0 = unknown,
+     // the last kept).
+     void SetKeyframes(float spacing, float grain) {
+-        if (spacing > 0.0f) logPeriodT = std::log(Clamp(2.0f * spacing, kTapMin, 1e7f));
+-        if (grain > 0.0f)   logGrainT  = std::log(Clamp(grain, kTapMin, 1e7f));
++        if (spacing > 0.0f) periodT = Clamp(2.0f * spacing, kTapMin, 1e7f);
++        if (grain > 0.0f)   grainT  = Clamp(grain, kTapMin, 1e7f);
+     }
+     float Amount() const { return amt; }
+     float TapBase() const { return base; }   // L, folded to fit
+@@ -74,9 +77,11 @@
+         const float sw = s < 0.0f ? 0.0f : s;
+         spreadMod += Slew(modSpread - spreadMod, kModSlew * fn);   // (glided: the taps' scale follows the spread)
+         const float spread = Clamp01(spreadK + spreadMod);   // (the knob, the modulator on top)
+-        const float logT = logPeriodT + (logGrainT - logPeriodT) * sw;
+-        logBase += (logT - logBase) * (1.0f - std::pow(1.0f - kBaseGlide, fn));
+-        base = std::exp(logBase + modTime * kModTimeOct * 0.6931472f);   // (after the glide: the taps' slew smooths it)
++        // The same sweep and glide in log, written as powers: the NT is only
++        // known to export powf and exp2f, not logf or expf.
++        const float lengthT = periodT * std::pow(grainT / periodT, sw);
++        glided *= std::pow(lengthT / glided, 1.0f - std::pow(1.0f - kBaseGlide, fn));
++        base = glided * std::exp2(modTime * kModTimeOct);   // (after the glide: the taps' slew smooths it)
+         while (base > kTapMax) base *= 0.5f;   // (an octave down, the rhythm kept)
+         if (base < kTapMin) base = kTapMin;
+         norm = std::pow((float)kTaps, -(1.0f - 0.5f * spread));
+@@ -94,13 +99,15 @@
+     // One sample: the feedback in, the feedback out (x itself while off, the taps' sum once on).
+     inline float Process(float x) {
+         line.Write(x);   // (always: the comb comes on with its history)
++        if (filled < kSize) filled++;
+         const float on = (sizeT > 0.0f) ? (sizeT < kOnBand ? sizeT / kOnBand : 1.0f) : 0.0f;
+         amt += (on - amt) * kGlide;
+         for (int j = 0; j < kTaps; j++) tapD[j] += tapStep[j];
+         if (on == 0.0f && amt < kIdleBelow) return x;
+ 
+         float sum = 0.0f;
+-        for (int j = 0; j < kTaps; j++) sum += line.ReadLinear(tapD[j]);
++        for (int j = 0; j < kTaps; j++)
++            if ((int)tapD[j] < filled) sum += line.ReadLinear(tapD[j]);
+         return x + amt * (sum * norm - x);
+     }
+ 
+@@ -129,8 +136,9 @@
+     static float Slew(float d, float r) { return d > r ? r : d < -r ? -r : d; }
+ 
+     float tapD[kTaps], tapStep[kTaps];
+-    float sizeT, size, spreadT, spreadK, amt, norm, logPeriodT, logGrainT, logBase, base;
++    float sizeT, size, spreadT, spreadK, amt, norm, periodT, grainT, glided, base;
+     float modDist, modTime, modSpread, spreadMod;
++    int   filled;   // samples written since Forget(), up to kSize
+ };
+ 
+ } // namespace capicola
+--- a/DeluxeLine.h
++++ b/DeluxeLine.h
+@@ -41,6 +41,9 @@
+         buffer.fill(T(0));
+     }
+ 
++    // Rewind without clearing. The caller must not read past what it writes next.
++    void Restart() { writePos = 0; }
++
+     void Write(const T sample) {
+         buffer[writePos] = sample;
+         writePos = (writePos + 1) & (bufsz - 1);

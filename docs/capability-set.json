@@ -143,6 +143,36 @@
       "ntLimit": "Shared stereo feedback-path control; frequency figures are valid only at the pinned 48 kHz baseline."
     },
     {
+      "id": "stereoMode",
+      "label": "Stereo Mode",
+      "range": "Linked, Locked, Mid/Side, Mono",
+      "upstreamEvidence": [
+        "vendor/capicola/src/audio/audio_engine.cpp:AudioEngine::SetStereoMode",
+        "vendor/capicola/lib/StereoAlign.h:void SetLock"
+      ],
+      "ntLimit": "Appended index 26, default Linked. Crossing between Linked/Locked and Mid/Side/Mono fades the wet signal out over 2 ms and restarts the recorders, so history is never decoded in the other format."
+    },
+    {
+      "id": "combSize",
+      "label": "Comb Size",
+      "range": "0 (off) to 1; one keyframe period to the grain length, logarithmic",
+      "upstreamEvidence": [
+        "vendor/capicola/src/audio/audio_engine.cpp:AudioEngine::SetCombSize",
+        "vendor/capicola/lib/AdaptiveComb.h:void SetSize"
+      ],
+      "ntLimit": "Appended index 27, raw 0 to 10000 with percentage scaling 100 and default 0. Acts only while Feedback is above 0; lengths above 8000 samples (about 170 ms at 48 kHz) fold down by octaves. The comb's modulation inputs are not exposed."
+    },
+    {
+      "id": "combSpread",
+      "label": "Comb Spread",
+      "range": "0 (eight taps together) to 1 (golden-ratio fractions of the length)",
+      "upstreamEvidence": [
+        "vendor/capicola/src/audio/audio_engine.cpp:AudioEngine::SetCombSpread",
+        "vendor/capicola/lib/AdaptiveComb.h:void SetSpread"
+      ],
+      "ntLimit": "Appended index 28, raw 0 to 10000 with percentage scaling 100 and default 0. No effect while Comb Size is 0."
+    },
+    {
       "id": "manualSlice",
       "label": "Slice",
       "range": "momentary action",

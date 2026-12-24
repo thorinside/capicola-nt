@@ -66,6 +66,9 @@ enum Parameter {
     // Released parameter indices above this line are preset-stable. Append
     // wrapper controls here even when a page presents them earlier.
     kParamInputGain,
+    kParamStereoMode,
+    kParamCombSize,
+    kParamCombSpread,
     kNumParameters,
 };
 
@@ -89,6 +92,10 @@ enum SampleTransitionPhase {
 };
 
 static const char* const kSourceNames[] = {"Live", "Sample"};
+static const char* const kStereoModeNames[] = {
+    "Linked", "Locked", "Mid/Side", "Mono",
+};
+static_assert(ARRAY_SIZE(kStereoModeNames) == capicola_nt::kNumStereoModes);
 
 static const _NT_parameter kParameterTemplate[] = {
     NT_PARAMETER_AUDIO_INPUT("Left input", 1, 1)
@@ -135,6 +142,15 @@ static const _NT_parameter kParameterTemplate[] = {
     NT_PARAMETER_CV_OUTPUT("Output Envelope output", 0, 0)
     {.name = "Input Gain", .min = -60, .max = 0, .def = 0,
      .unit = kNT_unitDb, .scaling = kNT_scalingNone, .enumStrings = nullptr},
+    // A preset saved before these existed gets these defaults, so each must
+    // leave the sound unchanged.
+    {.name = "Stereo Mode", .min = capicola_nt::kStereoLinked,
+     .max = capicola_nt::kStereoMono, .def = capicola_nt::kStereoLinked,
+     .unit = kNT_unitEnum, .scaling = 0, .enumStrings = kStereoModeNames},
+    {.name = "Comb Size", .min = 0, .max = 10000, .def = 0,
+     .unit = kNT_unitPercent, .scaling = kNT_scaling100, .enumStrings = nullptr},
+    {.name = "Comb Spread", .min = 0, .max = 10000, .def = 0,
+     .unit = kNT_unitPercent, .scaling = kNT_scaling100, .enumStrings = nullptr},
 };
 
 static const uint8_t kPerformanceParameters[] = {
@@ -150,7 +166,10 @@ static const uint8_t kPerformanceParameters[] = {
     kParamDrive,
     kParamDriveCharacter,
     kParamMix,
+    kParamStereoMode,
     kParamFeedbackTone,
+    kParamCombSize,
+    kParamCombSpread,
 };
 
 static const uint8_t kSourceParameters[] = {
@@ -486,6 +505,17 @@ void applyProcessingControls(Algorithm* algorithm) {
                 algorithm->processor->setFeedbackTone(
                     exponentialSweep(2.0e-3f, 0.9f,
                                      algorithm->v[parameter]));
+                break;
+            case kParamStereoMode:
+                algorithm->processor->setStereoMode(algorithm->v[parameter]);
+                break;
+            case kParamCombSize:
+                algorithm->processor->setCombSize(
+                    secondaryNorm(algorithm->v[parameter]));
+                break;
+            case kParamCombSpread:
+                algorithm->processor->setCombSpread(
+                    secondaryNorm(algorithm->v[parameter]));
                 break;
             default:
                 break;
@@ -921,6 +951,9 @@ void parameterChanged(_NT_algorithm* base, int parameter) {
         case kParamDriveCharacter:
         case kParamMix:
         case kParamFeedbackTone:
+        case kParamStereoMode:
+        case kParamCombSize:
+        case kParamCombSpread:
             algorithm->processingControlsApplied = false;
             break;
         default:

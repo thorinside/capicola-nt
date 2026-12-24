@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 
+#include "AdaptiveComb.h"
 #include "Detector.h"
 #include "KeyframeRecorder.h"
 #include "Shapers.h"
@@ -53,6 +54,15 @@ private:
     Channel channels_[2];
 };
 
+// Values match the Stereo Mode parameter's enum order.
+enum StereoMode {
+    kStereoLinked,
+    kStereoLocked,
+    kStereoMidSide,
+    kStereoMono,
+    kNumStereoModes,
+};
+
 /**
  * Two linked Capicola channels. A null right input applies NT's left-only
  * normalization rule. Processing controls are shared by both channels.
@@ -70,13 +80,16 @@ public:
         for (int channel = 0; channel < 2; ++channel) {
             channels_[channel].Init(rings_[channel], &shapers_);
             channels_[channel].SubmitRequest(capicola::Request::LIVE_EFFECT);
-            feedbackFilters_[channel].Init();
-            feedbackFilters_[channel].SetControls(0.02f, 0.01f);
+            feedbackCombs_[channel].Init();
             for (int i = 0; i < MaxBlockFrames; ++i) {
                 feedback_[channel][i] = 0.0f;
             }
         }
         stereoAlign_.Init();
+        feedbackTone_ = 0.02f;
+        clearFeedbackMemory();
+        requestedStereoMode_ = kStereoLinked;
+        stereoModeSettled_ = false;
         outputDetector_.Init();
         feedbackAmount_ = 0.0f;
         mix_ = 1.0f;
@@ -136,7 +149,22 @@ public:
     }
 
     void setFeedbackTone(float cutoff) {
+        feedbackTone_ = cutoff;
         for (auto& filter : feedbackFilters_) filter.SetControls(cutoff, 0.01f);
+    }
+
+    // Zero is off: the feedback then passes through the comb unchanged.
+    void setCombSize(float size) {
+        for (auto& comb : feedbackCombs_) comb.SetSize(size);
+    }
+
+    void setCombSpread(float spread) {
+        for (auto& comb : feedbackCombs_) comb.SetSpread(spread);
+    }
+
+    void setStereoMode(int mode) {
+        requestedStereoMode_ = mode < kStereoLinked ? kStereoLinked
+            : mode > kStereoMono ? kStereoMono : static_cast<StereoMode>(mode);
     }
 
     void setMix(float wet) {
@@ -182,32 +210,59 @@ public:
         }
         const float* inputs[2] = {left, right != nullptr ? right : left};
         float* outputs[2] = {outLeft, outRight};
+        const float* sources[2] = {inputs[0], inputs[1]};
         const bool useFeedback = feedbackAmount_ > 0.0f &&
                                  frames <= static_cast<std::size_t>(MaxBlockFrames);
+        // Raising Feedback later must not replay what the loop last held.
+        if (!useFeedback && feedbackRunning_) clearFeedbackMemory();
+        feedbackRunning_ = useFeedback;
+        const float wetStep = updateStereoMode();
+        const bool midSide = usesMidSide(stereoMode_);
 
-        for (int channel = 0; channel < 2; ++channel) {
-            const float* source = inputs[channel];
-            if (useFeedback) {
-                for (std::size_t i = 0; i < frames; ++i) {
-                    feedbackFilters_[channel].Tick(
-                        0.5f * shapers_.ReadSinc(feedback_[channel][i]));
-                    // Unity-peak band-pass: the recorder now level-matches Drive,
-                    // so 100% stays a loop gain of about one, as in v0.6.x.
-                    float injection = feedbackFilters_[channel].GetNormBandpass() *
-                                      feedbackAmount_;
-                    if (injection > 1.0f) injection = 1.0f;
-                    if (injection < -1.0f) injection = -1.0f;
-                    injected_[channel][i] = source[i] + injection;
-                }
-                source = injected_[channel];
+        for (int channel = 0; useFeedback && channel < 2; ++channel) {
+            capicola::AdaptiveComb& comb = feedbackCombs_[channel];
+            // In mid/side the second recorder holds the side, so both combs
+            // take their length from the mid.
+            const auto& timing = channels_[midSide ? 0 : channel];
+            comb.SetKeyframes(timing.KeyframeSpacing(), timing.GrainLength());
+            comb.Block(static_cast<int>(frames));
+            for (std::size_t i = 0; i < frames; ++i) {
+                feedbackFilters_[channel].Tick(
+                    0.5f * shapers_.ReadSinc(feedback_[channel][i]));
+                // Unity-peak band-pass: the recorder now level-matches Drive,
+                // so 100% stays a loop gain of about one, as in v0.6.x.
+                float injection = comb.Process(
+                    feedbackFilters_[channel].GetNormBandpass()) * feedbackAmount_;
+                if (injection > 1.0f) injection = 1.0f;
+                if (injection < -1.0f) injection = -1.0f;
+                injected_[channel][i] = inputs[channel][i] + injection;
             }
-            channels_[channel].ProcessBlock(source, outputs[channel], frames);
+            sources[channel] = injected_[channel];
+        }
+
+        if (midSide) {
+            // The recorders capture a whole block before writing it, so the
+            // output buffers can carry their encoded input.
+            for (std::size_t i = 0; i < frames; ++i) {
+                const float l = sources[0][i], r = sources[1][i];
+                outLeft[i] = 0.5f * (l + r);
+                outRight[i] = 0.5f * (l - r);
+            }
+            sources[0] = outLeft;
+            sources[1] = outRight;
+        }
+        for (int channel = 0; channel < 2; ++channel) {
+            channels_[channel].ProcessBlock(sources[channel], outputs[channel], frames);
+        }
+        decodeStereo(outLeft, outRight, frames, midSide, wetStep);
+
+        const float dry = 1.0f - mix_;
+        for (int channel = 0; channel < 2; ++channel) {
             if (frames <= static_cast<std::size_t>(MaxBlockFrames)) {
                 for (std::size_t i = 0; i < frames; ++i) {
                     feedback_[channel][i] = outputs[channel][i];
                 }
             }
-            const float dry = 1.0f - mix_;
             for (std::size_t i = 0; i < frames; ++i) {
                 outputs[channel][i] = mix_ * outputs[channel][i] +
                                       dry * inputs[channel][i];
@@ -244,6 +299,68 @@ public:
     }
 
 private:
+    void clearFeedbackMemory() {
+        for (auto& comb : feedbackCombs_) comb.Forget();
+        for (auto& filter : feedbackFilters_) {
+            filter.Init();
+            filter.SetControls(feedbackTone_, 0.01f);
+        }
+        feedbackRunning_ = false;
+    }
+
+    // 2 ms, counted in frames because Sample blocks can be split very short.
+    static constexpr float kStereoStep = 1.0f / 96.0f;
+
+    static bool usesMidSide(StereoMode mode) { return mode >= kStereoMidSide; }
+
+    // Linked/Locked and Mid/Side/Mono feed the recorders different signals.
+    // Crossing between those pairs fades the wet out, then restarts the
+    // recorders, which fade themselves in, so audio stored as left/right is
+    // never decoded as mid/side. Other changes need no restart.
+    // Returns the wet gain's step per frame.
+    float updateStereoMode() {
+        const bool restart = stereoModeSettled_ &&
+            usesMidSide(requestedStereoMode_) != usesMidSide(stereoMode_);
+        if (restart && wetGain_ > 0.0f) return -kStereoStep;
+        if (restart) {
+            for (auto& channel : channels_) {
+                channel.SubmitRequest(capicola::Request::LIVE_EFFECT);
+            }
+            stereoAlign_.Init();
+        }
+        stereoMode_ = requestedStereoMode_;
+        stereoAlign_.SetLock(stereoMode_ != kStereoLinked);
+        if (restart || !stereoModeSettled_) {
+            wetGain_ = 1.0f;
+            sideGain_ = stereoMode_ == kStereoMono ? 0.0f : 1.0f;
+        }
+        stereoModeSettled_ = true;
+        return kStereoStep;
+    }
+
+    void decodeStereo(float* left, float* right, std::size_t frames,
+                      bool midSide, float wetStep) {
+        const float sideStep = stereoMode_ == kStereoMono ? -kStereoStep : kStereoStep;
+        if (midSide) {
+            for (std::size_t i = 0; i < frames; ++i) {
+                sideGain_ = clampUnit(sideGain_ + sideStep);
+                const float mid = left[i], side = right[i] * sideGain_;
+                left[i] = mid + side;
+                right[i] = mid - side;
+            }
+        }
+        if (wetStep > 0.0f && wetGain_ >= 1.0f) return;
+        for (std::size_t i = 0; i < frames; ++i) {
+            wetGain_ = clampUnit(wetGain_ + wetStep);
+            left[i] *= wetGain_;
+            right[i] *= wetGain_;
+        }
+    }
+
+    static float clampUnit(float value) {
+        return value < 0.0f ? 0.0f : value > 1.0f ? 1.0f : value;
+    }
+
     static float normalizeEnvelope(float envelope) {
         float normalized = envelope * 200.0f;
         if (normalized < 0.0f) normalized = 0.0f;
@@ -259,11 +376,19 @@ private:
     capicola::KeyframeRecorder<RingFrames> channels_[2];
     capicola::StereoAlign<RingFrames> stereoAlign_;
     capicola::StateVariable feedbackFilters_[2];
+    capicola::AdaptiveComb feedbackCombs_[2];
     capicola::Detector outputDetector_;
     float feedback_[2][MaxBlockFrames];
     float injected_[2][MaxBlockFrames];
     float feedbackAmount_;
+    float feedbackTone_;
+    bool feedbackRunning_;
     float mix_;
+    StereoMode requestedStereoMode_;
+    StereoMode stereoMode_ = kStereoLinked;
+    bool stereoModeSettled_;
+    float wetGain_ = 1.0f;
+    float sideGain_ = 1.0f;
     float inputEnvelope_;
     float outputEnvelope_;
     bool inputTransient_;

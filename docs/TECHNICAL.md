@@ -60,13 +60,33 @@ At 0 dB and 0% Mix, the round trip is voltage-transparent. No limiter is added,
 and Add mode may raise the final shared-bus level beyond this plug-in's own
 contribution.
 
-Stereo coordination is upstream's `StereoAlign` in linked mode, run after both
-recorders each block. When one channel fires, the other follows onto the same
-grid and head at once if they are over 48,000 frames apart, or within a
+Stereo coordination is upstream's `StereoAlign`, run after both recorders each
+block. In the default Linked mode, when one channel fires, the other follows onto
+the same grid and head at once if they are over 48,000 frames apart, or within a
 12,000-frame window if its own envelope reaches half its keep level. Drift over
 2,400 frames that lasts 96,000 frames also ends in a follow. A manual Slice
 is ignored until the recorder enters `LIVE_EFFECT`, preserving the queued
 startup request while a sample is still waiting for its first frames.
+
+Stereo Mode follows upstream's four modes. Linked and Locked differ only in
+`StereoAlign`'s lock; Mid/Side and Mono feed the recorders mid and side, locked,
+and differ only in the side's 2 ms gain ramp at the decode. Crossing between
+those pairs fades the wet signal out over 96 frames and re-requests
+`LIVE_EFFECT`, the same constant-time restart a source change uses. Upstream only
+slices there, which leaves left/right history to be decoded as mid/side; with
+Freeze and no further hit that would last indefinitely. The fade counts frames,
+not blocks, because Sample playback can split a block into very short segments.
+
+The comb is upstream's `AdaptiveComb`, one per channel after the feedback
+band-pass, without its modulation inputs. Its two 8,192-sample lines add 66,320
+bytes to the engine. It passes audio bit for bit at Comb Size 0, but keeps
+writing its line while Feedback is up so that it comes on with history. When
+Feedback reaches zero, the comb history and band-pass state are dropped so a
+later rise cannot replay them.
+
+A preset without slots 26–28 leaves them at their constructed defaults (Linked,
+0%, 0%), which reproduce the engine without these controls exactly. They need no
+new format version, and older plug-in versions can still read the format tag.
 
 All persistent DSP, stream, and block storage comes from the memory supplied at
 construction; the audio path performs no heap allocation. Two opaque stream
@@ -102,9 +122,11 @@ normalized sweep. The bank-press callback itself does not write pot values.
 Targets follow current host or pending UI values while pickup is pending;
 normal host takeover still handles initial screen entry. All twelve upstream
 continuous processing controls and the wrapper's Input Gain
-remain ordinary host parameters on the Performance page. Input Gain is appended
-to the underlying parameter array so every released parameter index remains
-preset-stable.
+remain ordinary host parameters on the Performance page, as do Stereo Mode, Comb
+Size and Comb Spread. Input Gain (25), Stereo Mode (26), Comb Size (27) and Comb
+Spread (28) are appended to the underlying parameter array so every released
+parameter index remains preset-stable. The page array shows them beside related
+controls instead.
 
 Upstream supports signed pitch-head and stretch-grid rates. **Pitch** and
 **Stretch** reuse indices 9 and 10, with raw ranges -10000…10000 and scaling
@@ -198,7 +220,7 @@ wrapper history:
 | Capicola | `heavylight-industries/capicola` | `551a511c2e9a32a93a7d77d6d05b1e816f3e7f61` |
 | distingNT_API | `expertsleepersltd/distingNT_API` | `cd12d876dbe060859828053efab1cbc98c9df251` |
 
-The build applies four small patches from `patches/capicola` to a copy of the
+The build applies five small patches from `patches/capicola` to a copy of the
 upstream headers:
 
 - `0001` replaces 64-bit integer/floating-point conversions whose ARM runtime
@@ -206,7 +228,10 @@ upstream headers:
 - `0002` makes the keyframe ring reset constant-time;
 - `0003` bounds incremental ring seeks, falling back to a binary search;
 - `0004` computes the Drive level match from one quarter wave in single
-  precision, giving the same result for a quarter of the work under mapped CV.
+  precision, giving the same result for a quarter of the work under mapped CV;
+- `0005` makes the feedback comb's reset constant-time by treating unwritten
+  history as silence, and expresses its logarithmic glide through `powf`, since
+  the NT is not known to export `logf` or `expf`.
 
 The earlier in-place shaper-table patch is gone because v1.3.0 does this itself.
 
@@ -231,7 +256,7 @@ verifies that it is an ELF32 little-endian ARM relocatable object exporting
 The upstream suite runs against both the untouched vendor headers and the NT
 overlay, including reverse grid movement, backward-head fade completion,
 back-edge re-anchoring, direction-change bounds, detector holdoff and small-ring
-fuzz. Factory tests check the 26 metadata/page positions, one-time conversion of
+fuzz. Factory tests check all 29 definitions and page positions, one-time conversion of
 old values with a skipped or empty custom-state callback, both custom-state/
 parameter restore orders, fresh center defaults, new mapped-rate behavior in
 both sources, BASE versus mapped values, common parameter offsets, exactly-once

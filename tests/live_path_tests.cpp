@@ -431,6 +431,8 @@ void testResetDoesNotReplayStoredHistory() {
     static capicola_nt::CapicolaStereoLivePath<4096> used, fresh;
     fresh.init();
     used.init();
+    used.setFeedback(1.0f);
+    used.setCombSize(1.0f);
     float input[64], left[64], right[64], expected[64], expectedRight[64];
     std::uint32_t noise = 0x1234567U;
     for (int block = 0; block < 1500; ++block) {
@@ -445,6 +447,9 @@ void testResetDoesNotReplayStoredHistory() {
         path->setStretch(-0.5f);
         path->setPitchRate(-1.5f);
         path->setDriveCharacter(1.0f);
+        path->setFeedback(0.9f);
+        path->setCombSize(0.7f);
+        path->setCombSpread(0.5f);
     }
     for (int block = 0; block < 1500; ++block) {
         for (int i = 0; i < 64; ++i) {
@@ -572,6 +577,224 @@ void testSharedHitRealignsBothChannels() {
     CHECK(std::fabs(means[0] - means[1]) / count < 0.03);
 }
 
+float noiseSample(std::uint32_t& state) {
+    state ^= state << 13; state ^= state >> 17; state ^= state << 5;
+    return static_cast<float>(static_cast<std::int32_t>(state)) / 2147483648.0f;
+}
+
+void testCombOnlyActsWithSizeAndFeedback() {
+    using Path = capicola_nt::CapicolaStereoLivePath<16384>;
+    static Path plain, combed;
+    struct Case { float feedback, size, spread; bool audible; };
+    const Case cases[] = {
+        {0.9f, 0.0f, 1.0f, false}, // Spread alone is silent.
+        {0.0f, 1.0f, 1.0f, false}, // So is the comb without Feedback.
+        {0.9f, 0.5f, 0.0f, true},
+        {0.9f, 1.0f, 1.0f, true},
+    };
+    for (const Case& test : cases) {
+        plain.init(); combed.init();
+        plain.setFeedback(test.feedback); combed.setFeedback(test.feedback);
+        combed.setCombSize(test.size);
+        combed.setCombSpread(test.spread);
+        float input[64], left[64], right[64], expected[64], expectedRight[64];
+        double difference = 0.0;
+        for (int block = 0; block < 1500; ++block) {
+            for (int i = 0; i < 64; ++i) {
+                const int sample = block * 64 + i;
+                input[i] = 0.5f * std::exp(-(sample % 12000) / 900.0f) *
+                    std::sin(0.05f * sample);
+            }
+            plain.process(input, nullptr, expected, expectedRight, 64);
+            combed.process(input, nullptr, left, right, 64);
+            for (int i = 0; i < 64; ++i) {
+                CHECK(left[i] == right[i]);
+                difference += std::fabs(left[i] - expected[i]);
+            }
+        }
+        CHECK(test.audible ? difference > 10.0 : difference == 0.0);
+    }
+}
+
+void testCombStaysBoundedAtFullFeedback() {
+    static capicola_nt::CapicolaStereoLivePath<16384> path;
+    path.init();
+    path.setFeedback(1.5f);
+    path.setDriveCharacter(1.0f);
+    float left[64], right[64], outLeft[64], outRight[64];
+    std::uint32_t noise = 9U;
+    for (int block = 0; block < 12000; ++block) {
+        if (block % 40 == 0) {
+            const int step = block / 40;
+            path.setCombSize((step % 11) * 0.1f);
+            path.setCombSpread((step % 7) / 6.0f);
+            path.setGrainSize(32 << (step % 8));
+            path.setFeedbackTone(step % 2 == 0 ? 0.02f : 0.9f);
+            path.setStereoMode((step / 5) % 4);
+        }
+        for (int i = 0; i < 64; ++i) {
+            left[i] = noiseSample(noise);
+            right[i] = noiseSample(noise);
+        }
+        path.process(left, right, outLeft, outRight, 64);
+        for (int i = 0; i < 64; ++i) {
+            CHECK(std::isfinite(outLeft[i]) && std::fabs(outLeft[i]) < 8.0f);
+            CHECK(std::isfinite(outRight[i]) && std::fabs(outRight[i]) < 8.0f);
+        }
+    }
+}
+
+void testRaisingFeedbackDoesNotReplayOldLoop() {
+    // One path filled its comb line while Feedback was up, the other never
+    // did. Neither the comb nor the band-pass may tell them apart later.
+    static capicola_nt::CapicolaStereoLivePath<16384> used, fresh;
+    capicola::AdaptiveComb comb;
+    comb.Init();
+    comb.SetSize(1.0f);
+    float peak = 0.0f, replay = 0.0f;
+    for (int i = 0; i < 48000; ++i) {
+        if (i % 64 == 0) comb.Block(64);
+        peak = std::fmax(peak, std::fabs(comb.Process(std::sin(0.02f * i))));
+    }
+    comb.Forget();
+    for (int i = 0; i < 48000; ++i) {
+        if (i % 64 == 0) comb.Block(64);
+        replay = std::fmax(replay, std::fabs(comb.Process(0.0f)));
+    }
+    CHECK(peak > 0.5f);
+    CHECK(replay == 0.0f);
+
+    float input[64], left[64], right[64], expected[64], expectedRight[64];
+    for (auto* path : {&used, &fresh}) {
+        path->init();
+        path->setTransientThreshold(1.0e9f);
+        path->setCombSize(1.0f);
+    }
+    float worst = 0.0f;
+    for (int block = 0; block < 1600; ++block) {
+        // Feedback is on for the burst only in `used`, then off for 0.8 s.
+        used.setFeedback(block < 400 || block >= 1000 ? 0.5f : 0.0f);
+        fresh.setFeedback(block >= 1000 ? 0.5f : 0.0f);
+        for (int i = 0; i < 64; ++i) {
+            const int sample = block * 64 + i;
+            input[i] = block < 390 ? 0.6f * std::sin(0.02f * sample) : 0.0f;
+        }
+        used.process(input, nullptr, left, right, 64);
+        fresh.process(input, nullptr, expected, expectedRight, 64);
+        if (block < 1000) continue;
+        for (int i = 0; i < 64; ++i) {
+            worst = std::fmax(worst, std::fabs(left[i] - expected[i]));
+        }
+    }
+    std::printf("feedback raised over silence: replay %.6f\n", worst);
+    CHECK(worst < 1.0e-6f);
+}
+
+void testLockedModeSlicesBothSides() {
+    // Frozen on a rising ramp, a slice jumps to the current ramp value. Only
+    // the left has a hit, so only Locked may move the right with it.
+    static capicola_nt::CapicolaStereoLivePath<16384> path;
+    float means[2][2] = {};
+    for (int mode = 0; mode < 2; ++mode) {
+        path.init();
+        path.setStereoMode(mode == 0 ? capicola_nt::kStereoLinked
+                                     : capicola_nt::kStereoLocked);
+        path.setStretch(0.0f);
+        path.setTransientThreshold(2.0f);
+        path.setEnvelopeSmoothing(0.0014f);
+        path.setFade(960.0f);
+        path.setGrainSize(32);
+        float left[64], right[64], outLeft[64], outRight[64];
+        int count = 0;
+        for (int offset = 0; offset < 57600; offset += 64) {
+            for (int i = 0; i < 64; ++i) {
+                const int sample = offset + i;
+                const float ramp = 0.6f * sample / 57600.0f;
+                const int hit = sample - 36000;
+                left[i] = ramp + (hit >= 0 && hit < 4000
+                    ? 0.7f * std::exp(-hit / 300.0f) * std::sin(0.19635f * hit) : 0.0f);
+                right[i] = ramp;
+            }
+            path.process(left, right, outLeft, outRight, 64);
+            if (offset < 48000) continue;
+            for (int i = 0; i < 64; ++i, ++count) {
+                means[mode][0] += outLeft[i];
+                means[mode][1] += outRight[i];
+            }
+        }
+        means[mode][0] /= count;
+        means[mode][1] /= count;
+    }
+    std::printf("one-sided hit: linked %.3f / %.3f, locked %.3f / %.3f\n",
+                means[0][0], means[0][1], means[1][0], means[1][1]);
+    CHECK(means[0][1] < 0.2f);
+    CHECK(means[1][1] > 0.3f);
+}
+
+void testMidSideAndMonoImage() {
+    static capicola_nt::CapicolaStereoLivePath<16384> path;
+    for (int mode : {capicola_nt::kStereoMidSide, capicola_nt::kStereoMono}) {
+        path.init();
+        path.setStereoMode(mode);
+        path.setFeedback(0.5f);
+        path.setCombSize(0.5f);
+        float left[64], right[64] = {}, outLeft[64], outRight[64];
+        double energy[2] = {};
+        for (int block = 0; block < 1500; ++block) {
+            for (int i = 0; i < 64; ++i) {
+                left[i] = 0.5f * std::sin(0.03f * (block * 64 + i));
+            }
+            path.process(left, right, outLeft, outRight, 64);
+            for (int i = 0; i < 64; ++i) {
+                energy[0] += outLeft[i] * outLeft[i];
+                energy[1] += outRight[i] * outRight[i];
+                if (mode == capicola_nt::kStereoMono) CHECK(outLeft[i] == outRight[i]);
+            }
+        }
+        CHECK(energy[0] > 100.0);
+        // Hard-left audio stays hard left through mid/side.
+        if (mode == capicola_nt::kStereoMidSide) CHECK(energy[1] < 1.0e-6 * energy[0]);
+    }
+}
+
+void testStereoModeChangesAreClean() {
+    // Uneven blocks, as Sample playback can produce. Freeze would hold any
+    // audio decoded in the wrong format, so a centred input must stay centred.
+    static capicola_nt::CapicolaStereoLivePath<16384> path;
+    const int lengths[] = {4, 64, 1, 128, 20};
+    for (float stretch : {1.0f, 0.0f}) {
+        path.init();
+        path.setTransientThreshold(1.0e9f);
+        path.setStretch(stretch);
+        path.setFade(480.0f);
+        float input[128], left[128], right[128];
+        float previous = 0.0f, worstStep = 0.0f, worstPeak = 0.0f, late = 0.0f;
+        int clock = 0;
+        for (int block = 0; block < 6000; ++block) {
+            const int frames = lengths[block % 5];
+            // Includes a change of mind during the 2 ms fade.
+            if (block % 150 == 0) path.setStereoMode((block / 150) % 4);
+            if (block % 450 == 1) path.setStereoMode((block / 450) % 4);
+            for (int i = 0; i < frames; ++i, ++clock) {
+                input[i] = 0.6f * std::sin(0.03f * clock);
+            }
+            path.process(input, input, left, right, frames);
+            for (int i = 0; i < frames; ++i) {
+                CHECK(std::fabs(left[i] - right[i]) < 1.0e-6f);
+                worstStep = std::fmax(worstStep, std::fabs(left[i] - previous));
+                worstPeak = std::fmax(worstPeak, std::fabs(left[i]));
+                previous = left[i];
+                if (block % 150 > 120) late = std::fmax(late, std::fabs(left[i]));
+            }
+        }
+        std::printf("stereo mode changes at stretch %.0f: worst step %.4f, peak %.3f\n",
+                    stretch, worstStep, worstPeak);
+        CHECK(worstStep < 0.04f);
+        CHECK(worstPeak < 0.75f);
+        CHECK(late > 0.3f);
+    }
+}
+
 void testFarSparseWindowSeekUsesBoundedFallback() {
     capicola::SparseLine<16384> line;
     line.Init();
@@ -616,6 +839,12 @@ int main() {
     testSilenceStaysSilentAtCoarseQuality();
     testFeedbackRangeKeepsItsMeaning();
     testSharedHitRealignsBothChannels();
+    testCombOnlyActsWithSizeAndFeedback();
+    testCombStaysBoundedAtFullFeedback();
+    testRaisingFeedbackDoesNotReplayOldLoop();
+    testLockedModeSlicesBothSides();
+    testMidSideAndMonoImage();
+    testStereoModeChangesAreClean();
     testFarSparseWindowSeekUsesBoundedFallback();
     std::printf("live path: %s\n", failures == 0 ? "ok" : "FAILED");
     return failures == 0 ? 0 : 1;

@@ -3,9 +3,21 @@
 ## v0.7.0 (candidate)
 
 Updates the portable Capicola DSP to upstream **v1.3.0**, commit
-`551a511c2e9a32a93a7d77d6d05b1e816f3e7f61`. All 26 parameters keep their slots,
-pages, ranges, defaults and preset meanings, and format 1, format 2 and
-untagged presets load as before. Presets saved here still use format 2.
+`551a511c2e9a32a93a7d77d6d05b1e816f3e7f61`, and adds three controls. All 26
+existing parameters keep their slots, ranges, defaults and preset meanings, and
+format 1, format 2 and untagged presets load as before. Presets saved here still
+use format 2.
+
+New controls on the **Performance** page, all without effect by default:
+
+- **Stereo Mode** (slot 26): Linked, Locked, Mid/Side or Mono.
+- **Comb Size** (slot 27): a tuned echo inside the feedback loop; 0% is off.
+- **Comb Spread** (slot 28): spreads that echo into a cloud of repeats.
+
+Older presets load with their neutral defaults, except those saved with v0.6.0.
+That release kept two since-removed controls in slots 26 and 27, so check Stereo
+Mode and Comb Size after loading one of its presets. The comb adds about 65 KB of
+DRAM per instance.
 
 The new engine changes some sounds:
 
@@ -22,14 +34,16 @@ The new engine changes some sounds:
   sounds.
 - **Startup:** After a source change the wet signal is silent for one Fade
   length and then fades in, instead of briefly playing invalid history.
+- **Feedback after silence:** Raising Feedback from 0% no longer replays the last
+  sound the loop held.
 - **Feedback:** 100% remains about the point where the loop sustains itself at
   the default Drive and Drive Character. Upstream's higher panel gain is not
   used.
 
-The Pristine quality level, stereo modes, feedback comb, and Contour and Pulse
-sources from upstream's hardware firmware are not included.
+The Pristine quality level, comb modulation page, and Contour and Pulse sources
+from upstream's hardware firmware are not included.
 
-Validation: the upstream host suite, unmodified and with the four NT patches;
+Validation: the upstream host suite, unmodified and with the five NT patches;
 wrapper DSP and exported-host integration tests; capability and license audits;
 and an inspected Cortex-M7 ARM object. CPU load on a physical NT, firmware
 preset loading and listening have not been checked.
